@@ -7,34 +7,42 @@
 
 `videourl` is a fast, lightweight, cross-platform **Rust media URL extraction library** (`cdylib` + `rlib`) designed to resolve direct streaming URLs (MP4, WebM, audio-only, HLS) and metadata without heavy external runtimes like Chromium, Node.js, or Python.
 
+Instead of spawning external CLI processes, `videourl` embeds a **browser-like HTTP/2 + `rustls` transport**, an **isolated per-domain Cookie Jar**, a **cascade fallback extractor pipeline**, and a **sandboxed `quickjs-ng` JavaScript engine** into a single native shared library (`videourl.dll` on Windows, `libvideourl.so` on Android/Linux, `libvideourl.dylib` on macOS).
+
 > **Project Stage:** Early Alpha (`0.1.0-alpha`). APIs, rules, and extractors are actively evolving.
 
 ---
 
 ## Features
-- **Zero Heavy Runtime Dependencies:** Pure Rust (`reqwest` + `rustls-tls`, HTTP/2, Brotli/Gzip/Deflate) paired with an embedded, sandboxed `quickjs-ng` engine for YouTube cipher (`sig` / `n`) evaluation.
+- **Zero Heavy Runtime Dependencies:** Pure Rust (`reqwest` + `rustls-tls`, HTTP/2, Brotli/Gzip/Deflate) paired with an embedded, statically linked `quickjs-ng` engine (`third_party/quickjs/`) for YouTube cipher (`sig` / `n`) evaluation.
 - **C-Compatible FFI (`include/videourl.h`):** Clean C-ABI (`videourl.dll`, `libvideourl.so`, `libvideourl.dylib`) consumable from C/C++, Nim, C#, Python, Go, or Kotlin/JNI.
 - **Authenticated YouTube & YouTube Music Support:** Import browser cookies (`cookies.txt` or `Cookie:` header) for personal feeds, liked tracks, playlists, search, and account actions (`SAPISIDHASH`).
-- **Multi-Platform Extractors:** Primary focus on **YouTube** and **YouTube Shorts**, plus **TikTok**, **Instagram**, **Kwai**, X/Twitter, Facebook, Reddit, Pinterest, Vimeo, Dailymotion, Twitch Clips, and generic OpenGraph/HTML fallback.
-- **Built-in Anti-Blocking Layer:** Per-domain Cookie Jar, LRU in-memory cache with TTL/jitter, Token Bucket rate smoothing, HTTP `429` Circuit Breaker (`Retry-After`), and dynamic `config/rules.json` hot-reload.
+- **Cascade Multi-Platform Extractors:** Primary focus on **YouTube** (multi-client rotation + health tracking) and **YouTube Shorts**, plus **TikTok**, **Instagram**, **Kwai**, X/Twitter, Facebook, Reddit, Pinterest, Vimeo, Dailymotion, Twitch Clips, and generic OpenGraph/HTML fallback.
+- **Built-in Anti-Blocking & Resilience Layer:** Per-domain Cookie Jar, LRU in-memory cache with TTL/jitter, Token Bucket rate smoothing, HTTP `429` Circuit Breaker (`Retry-After`), stream reachability verification, and dynamic `config/rules.json` hot-reload.
 
 ## Architecture Overview
 ```text
 videourl/
-├── Cargo.toml              # Rust crate & release size optimization profile
+├── Cargo.toml              # Rust crate & size-optimized release profile
 ├── build.rs                # Compiles embedded quickjs-ng C sandbox
+├── exports.def             # Windows symbol export mapping
 ├── include/videourl.h      # Canonical C-ABI header
 ├── config/rules.json       # Embedded & hot-reloadable platform rules
 ├── third_party/quickjs/    # quickjs-ng (MIT)
 ├── src/
-│   ├── lib.rs              # C-ABI exports + panic boundary
+│   ├── lib.rs              # C-ABI exports, get_version(), panic boundary
 │   ├── jni_android.rs      # Android JNI bindings (#[cfg(target_os = "android")])
 │   ├── http_client.rs      # rustls HTTP/2 client, Cookie Jar, rate limiter
 │   ├── js_solver.rs        # QuickJS-ng signature & n-challenge solver
-│   ├── extractors/         # Platform-specific extractors
+│   ├── delivery.rs         # Stream verification & fallback selection
+│   ├── media_check.rs      # Lightweight media endpoint reachability checks
+│   ├── cache.rs            # Thread-safe LRU cache with TTL & ?expire= cap
+│   ├── config.rs           # Rules loader, ETag/304 & validation guards
+│   ├── extractors/         # Modular platform extractors (youtube/, tiktok, etc.)
 │   ├── search.rs           # Video search endpoints
 │   ├── feeds.rs            # Authenticated YouTube / YouTube Music feeds
 │   └── yt_actions.rs       # Authenticated likes, playlists, comments
+├── tests/                  # Offline unit, ABI, and feed/playlist tests
 └── docs/                   # Build guides & FFI documentation
 ```
 
@@ -66,6 +74,13 @@ Host applications can pass Netscape `cookies.txt` content or `Cookie:` headers a
 ## Security & Privacy
 - All `extern "C"` boundaries catch panics and enforce strict response size limits.
 - Never share `cookies.txt`, `SAPISID`, `SID`, or personal tokens in GitHub issues. See [SECURITY.md](SECURITY.md).
+
+## References & Architectural Inspirations
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) — multi-client YouTube rotation and cascade extraction strategies.
+- [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) — clean separation of `audio_only` and video streams.
+- [cobalt](https://github.com/imputnet/cobalt) — minimal, structured direct media URL responses.
+- [quickjs-ng](https://github.com/quickjs-ng/quickjs) — lightweight embedded JavaScript engine (`MIT`).
+- [reqwest](https://github.com/seanmonstar/reqwest) & [rustls](https://github.com/rustls/rustls) — memory-safe TLS and HTTP/2 transport.
 
 ## Contributing
 Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md), and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening a Pull Request.
