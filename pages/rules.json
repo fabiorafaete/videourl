@@ -1,6 +1,6 @@
 {
   "version": "2.4.0",
-  "rules_update_url": "",
+  "rules_update_url": "https://videourl.pages.dev/rules.json",
   "http_timeout_sec": 10,
   "max_response_bytes": 4194304,
   "media_check_timeout_sec": 4,
