@@ -18,7 +18,12 @@ extern "C" {
 
 int32_t init(void);
 void prewarm(void);
+#ifdef _WIN32
 void shutdown(void);
+#else
+void videourl_shutdown(void);
+static inline void shutdown(void) { videourl_shutdown(); }
+#endif
 
 const char* get_version(void);
 char* get_rules_version(void);

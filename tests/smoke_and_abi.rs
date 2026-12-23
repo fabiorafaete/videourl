@@ -286,3 +286,29 @@ fn abi_get_version_is_non_empty() {
     let v = unsafe { CStr::from_ptr(videourl::get_version()).to_str().unwrap() };
     assert!(!v.is_empty());
 }
+
+#[test]
+fn abi_search_empty_query_returns_retryable_field() {
+    assert_eq!(init(), 0);
+    let mut buf = vec![0u8; 4096];
+    let ok = videourl::search_videos(
+        c"youtube".as_ptr(),
+        c"".as_ptr(),
+        10,
+        c"".as_ptr(),
+        0,
+        buf.as_mut_ptr() as *mut c_char,
+        buf.len() as c_int,
+    );
+    assert!(!ok);
+    let s = unsafe {
+        CStr::from_ptr(buf.as_ptr() as *const c_char)
+            .to_str()
+            .unwrap()
+    };
+    let v: Value = serde_json::from_str(s).unwrap();
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["errorCode"], 1);
+    assert_eq!(v["retryable"], false);
+    assert!(v["items"].is_array());
+}

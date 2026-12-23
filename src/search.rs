@@ -69,6 +69,7 @@ impl SearchResult {
             "errorCode": self.error_code as i32,
             "errorName": self.error_code.name(),
             "errorDetail": self.error_detail,
+            "retryable": self.error_code.is_retryable(),
         })
         .to_string()
     }

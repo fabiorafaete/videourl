@@ -36,7 +36,7 @@ use crate::http_client::{
     try_silent_rules_update,
 };
 use crate::locale::set_locale as loc_set_locale;
-use crate::search::dispatch_search;
+use crate::search::{dispatch_search, SearchResult};
 use crate::types::{set_max_height as types_set_max_height, ErrorCode, ExtractResult};
 use crate::yt_actions::{
     yt_create_playlist as yt_act_create_playlist, yt_get_comments, yt_get_video_info,
@@ -252,8 +252,7 @@ pub extern "C" fn search_videos(
         res.ok
     }))
     .unwrap_or_else(|_| unsafe {
-        let err = ExtractResult::err(ErrorCode::Internal, "internal panic", "", "", 0, 0, 0, "")
-            .to_json();
+        let err = SearchResult::err("", "", ErrorCode::Internal, "internal panic").to_json();
         write_buf(&err, out_buf, buf_len, false);
         false
     })
@@ -563,9 +562,8 @@ pub extern "C" fn prewarm() {
     });
 }
 
-/// Exportada como `shutdown` (ver exports.def). O símbolo interno NÃO pode ter esse nome: ele
-/// tomaria o lugar do `shutdown` do Winsock, e cada conexão encerrada pelo tokio cairia aqui,
-/// travando para sempre a thread de rede.
+/// Exported as `shutdown` on Windows (see `exports.def`). The internal Rust symbol MUST NOT
+/// be named `shutdown`, otherwise it shadows Winsock's `shutdown` and hangs closed sockets.
 #[no_mangle]
 pub extern "C" fn videourl_shutdown() {
     let _ = catch_unwind(|| {
