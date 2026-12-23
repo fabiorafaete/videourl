@@ -1,0 +1,186 @@
+{
+  "version": "2.4.0",
+  "rules_update_url": "",
+  "http_timeout_sec": 10,
+  "max_response_bytes": 4194304,
+  "media_check_timeout_sec": 4,
+  "cache_ttl_sec": 900,
+  "cache_jitter_sec": 120,
+  "cache_max_entries": 100,
+  "rate_limit": {
+    "burst_capacity": 6,
+    "refill_per_sec": 2.0,
+    "jitter_min_ms": 200,
+    "jitter_max_ms": 600,
+    "cooldown_429_default_sec": 15,
+    "rules_check_cooldown_sec": 1200
+  },
+  "user_agents": {
+    "desktop": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
+    "mobile": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1",
+    "bot": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+    "cli": "curl/8.0",
+    "yt_visionos": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+    "yt_android_vr": "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+    "yt_android": "com.google.android.youtube/21.26.364 (Linux; U; Android 14; en_US) gzip",
+    "yt_ios": "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_0 like Mac OS X;)"
+  },
+  "client_versions": {
+    "yt_visionos": "1.02",
+    "yt_visionos_id": "101",
+    "yt_android_vr": "1.65.10",
+    "yt_android": "21.26.364",
+    "yt_ios": "21.26.4",
+    "yt_tv_simply": "1.0",
+    "yt_tv_simply_id": "75",
+    "yt_web_remix": "1.20251210.01.00",
+    "yt_web_remix_id": "67",
+    "ig_app_id": "936619743392459",
+    "twitch_client_id": "kimne78kx3ncx6brgo4mv6wki5h1ko"
+  },
+  "yt_clients": [
+    {"name": "VISIONOS", "version_key": "yt_visionos", "id_key": "yt_visionos_id", "ua_key": "yt_visionos", "depends_on_visitor": true},
+    {"name": "ANDROID_VR", "version_key": "yt_android_vr", "id_key": "", "ua_key": "yt_android_vr"},
+    {"name": "ANDROID", "version_key": "yt_android", "id_key": "", "ua_key": "yt_android"},
+    {"name": "IOS", "version_key": "yt_ios", "id_key": "", "ua_key": "yt_ios"},
+    {"name": "TVHTML5_SIMPLY", "version_key": "yt_tv_simply", "id_key": "yt_tv_simply_id", "ua_key": "desktop", "ciphered": true},
+    {"name": "WEB_REMIX", "version_key": "yt_web_remix", "id_key": "yt_web_remix_id", "ua_key": "desktop", "ciphered": true}
+  ],
+  "api_endpoints": {
+    "yt_innertube": "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+    "yt_watch": "https://www.youtube.com/watch?v=%s",
+    "yt_session_data": "https://www.youtube.com/sw.js_data",
+    "yt_iframe_api": "https://www.youtube.com/iframe_api",
+    "yt_player_js": "https://www.youtube.com/s/player/%s/player_es6.vflset/en_US/base.js",
+    "yt_embed": "https://www.youtube.com/embed/%s",
+    "yt_oembed": "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=%s&format=json",
+    "ig_page": "https://www.instagram.com/%s/%s/",
+    "ig_embed": "https://www.instagram.com/%s/%s/embed/captioned/",
+    "ig_web_info": "https://www.instagram.com/p/%s/?__a=1&__d=dis",
+    "tt_oembed": "https://www.tiktok.com/oembed?url=%s",
+    "x_syndication": "https://cdn.syndication.twimg.com/tweet-result?id=%s&token=x",
+    "vimeo_config": "https://player.vimeo.com/video/%s/config",
+    "dm_metadata": "https://www.dailymotion.com/player/metadata/video/%s",
+    "twitch_gql": "https://gql.twitch.tv/gql"
+  },
+  "headers": {
+    "common": {
+      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+    },
+    "instagram": {"Referer": "https://www.instagram.com/"},
+    "tiktok": {"Referer": "https://www.tiktok.com/"},
+    "kwai": {"Referer": "https://www.kwai.com/"},
+    "reddit": {"Accept": "application/json"}
+  },
+  "media_headers": {
+    "Dailymotion": {"Referer": "https://www.dailymotion.com/", "Origin": "https://www.dailymotion.com"}
+  },
+  "sites": {
+    "tiktok": {
+      "user_agents": ["cli", "desktop", "mobile"],
+      "script_ids": ["__UNIVERSAL_DATA_FOR_REHYDRATION__", "SIGI_STATE"],
+      "js_vars": ["window['SIGI_STATE']", "window[\"SIGI_STATE\"]", "window.__UNIVERSAL_DATA_FOR_REHYDRATION__", "window.__INIT_PROPS__"],
+      "item": ["__DEFAULT_SCOPE__/webapp.video-detail/itemInfo/itemStruct", "ItemModule/*"],
+      "title": ["desc"],
+      "music_url": ["music/playUrl"],
+      "photo_post": ["imagePost"],
+      "video": ["video"],
+      "duration": ["duration"],
+      "play_url": ["playAddr"],
+      "renditions": ["bitrateInfo"],
+      "rendition_urls": ["PlayAddr/UrlList"],
+      "rendition_width": ["PlayAddr/Width"],
+      "rendition_height": ["PlayAddr/Height"],
+      "rendition_codec": ["CodecType"]
+    },
+    "instagram": {
+      "url_keys": ["video_versions>url", "video_url"]
+    },
+    "kwai": {
+      "user_agents": ["mobile", "desktop"],
+      "js_vars": ["window.__INITIAL_STATE__", "window.__SSR_DATA__"],
+      "state_url_keys": ["srcNoMark", "mp4Url", "photoUrl", "videoUrl"],
+      "page_url_keys": ["srcNoMark", "mp4Url", "photoUrl"]
+    }
+  },
+  "yt_hosts": {
+    "yt":  {"api": "https://www.youtube.com/youtubei/v1/", "origin": "https://www.youtube.com"},
+    "ytm": {"api": "https://music.youtube.com/youtubei/v1/", "origin": "https://music.youtube.com"}
+  },
+  "yt_web_clients": {
+    "web":       {"name": "WEB", "version": "2.20251212.01.00", "id": "1"},
+    "web_remix": {"name": "WEB_REMIX", "version": "1.20251210.01.00", "id": "67"}
+  },
+  "yt_feed_retry": {"max_attempts": 3, "base_delay_ms": 500},
+  "yt_feed_max_bytes": 8388608,
+  "yt_feeds": {
+    "home":          {"host": "yt",  "client": "web",       "path": "browse?prettyPrint=false", "auth": "optional", "body": {"browseId": "FEwhat_to_watch"}},
+    "subscriptions": {"host": "yt",  "client": "web",       "path": "browse?prettyPrint=false", "auth": "required", "body": {"browseId": "FEsubscriptions"}},
+    "channels":      {"host": "yt",  "client": "web",       "path": "browse?prettyPrint=false", "auth": "required", "body": {"browseId": "FEchannels"}},
+    "playlists":     {"host": "yt",  "client": "web",       "path": "browse?prettyPrint=false", "auth": "required", "body": {"browseId": "FEplaylists"}},
+    "liked":         {"host": "yt",  "client": "web",       "path": "browse?prettyPrint=false", "auth": "required", "body": {"browseId": "VLLL"}},
+    "history":       {"host": "yt",  "client": "web",       "path": "browse?prettyPrint=false", "auth": "required", "body": {"browseId": "FEhistory"}},
+    "watch_later":   {"host": "yt",  "client": "web",       "path": "browse?prettyPrint=false", "auth": "required", "body": {"browseId": "VLWL"}},
+    "notifications": {"host": "yt",  "client": "web",       "path": "notification/get_notification_menu?prettyPrint=false", "auth": "required",
+                      "body": {"notificationsMenuRequestType": "NOTIFICATIONS_MENU_REQUEST_TYPE_INBOX"}, "cont_param": "ctoken", "cont_keep_body": true},
+    "music_home":    {"host": "ytm", "client": "web_remix", "path": "browse?prettyPrint=false", "auth": "optional", "body": {"browseId": "FEmusic_home"}},
+    "music_liked":   {"host": "ytm", "client": "web_remix", "path": "browse?prettyPrint=false", "auth": "required", "body": {"browseId": "FEmusic_liked_videos"}},
+    "music_library": {"host": "ytm", "client": "web_remix", "path": "browse?prettyPrint=false", "auth": "required", "body": {"browseId": "FEmusic_library_landing"}},
+    "music_history": {"host": "ytm", "client": "web_remix", "path": "browse?prettyPrint=false", "auth": "required", "body": {"browseId": "FEmusic_history"}},
+    "search":        {"host": "yt",  "client": "web",       "path": "search?prettyPrint=false", "auth": "optional", "body": {"query": "%q"}},
+    "music_search":  {"host": "ytm", "client": "web_remix", "path": "search?prettyPrint=false", "auth": "optional",
+                      "body": {"query": "%q", "params": "EgWKAQIIAWoMEA4QChADEAQQCRAF"}},
+    "music_search_playlists":  {"host": "ytm", "client": "web_remix", "path": "search?prettyPrint=false", "auth": "optional",
+                      "body": {"query": "%q", "params": "EgeKAQQoAEABagwQDhAKEAMQBRAJEAQ%3D"}},
+    "account":       {"host": "yt",  "client": "web",       "path": "account/account_menu?prettyPrint=false", "auth": "required", "body": {}},
+    "yt_browse":     {"host": "yt",  "client": "web",       "path": "browse?prettyPrint=false", "auth": "optional", "body": {"browseId": "%q"}},
+    "music_browse":  {"host": "ytm", "client": "web_remix", "path": "browse?prettyPrint=false", "auth": "optional", "body": {"browseId": "%q"}}
+  },
+  "yt_feed_continuations": [
+    "continuationItemRenderer.continuationEndpoint.continuationCommand.token",
+    "continuationItemRenderer.continuationEndpoint.getNotificationMenuEndpoint.ctoken",
+    "nextContinuationData.continuation"
+  ],
+  "yt_feed_renderers": {
+    "videoRenderer":     {"type": "video", "id": "videoId", "title": "title", "channel": "ownerText|shortBylineText|longBylineText",
+                          "duration": "lengthText", "published": "publishedTimeText", "thumb": "thumbnail", "url": "https://www.youtube.com/watch?v=%s"},
+    "gridVideoRenderer": {"type": "video", "id": "videoId", "title": "title", "channel": "shortBylineText|ownerText",
+                          "duration": "thumbnailOverlays.0.thumbnailOverlayTimeStatusRenderer.text", "published": "publishedTimeText",
+                          "thumb": "thumbnail", "url": "https://www.youtube.com/watch?v=%s"},
+    "lockupViewModel":   {"type": "video", "match": {"contentType": "LOCKUP_CONTENT_TYPE_VIDEO"}, "id": "contentId",
+                          "title": "metadata.lockupMetadataViewModel.title",
+                          "channel": "metadata.lockupMetadataViewModel.metadata.contentMetadataViewModel.metadataRows.0.metadataParts.0.text",
+                          "published": "metadata.lockupMetadataViewModel.metadata.contentMetadataViewModel.metadataRows.1.metadataParts.1.text",
+                          "duration": "contentImage.thumbnailViewModel.overlays.0.thumbnailOverlayBadgeViewModel.thumbnailBadges.0.thumbnailBadgeViewModel.text|contentImage.thumbnailViewModel.overlays.0.thumbnailBottomOverlayViewModel.badges.0.thumbnailBadgeViewModel.text",
+                          "thumb": "contentImage.thumbnailViewModel.image", "url": "https://www.youtube.com/watch?v=%s"},
+    "reelItemRenderer":  {"type": "short", "id": "videoId", "title": "headline", "thumb": "thumbnail", "url": "https://www.youtube.com/shorts/%s"},
+    "shortsLockupViewModel": {"type": "short", "id": "onTap.innertubeCommand.reelWatchEndpoint.videoId", "title": "overlayMetadata.primaryText",
+                          "thumb": "thumbnail", "url": "https://www.youtube.com/shorts/%s"},
+    "activeAccountHeaderRenderer": {"type": "account", "require_id": false, "title": "accountName", "channel": "channelHandle", "thumb": "accountPhoto"},
+    "notificationRenderer": {"type": "notification", "require_id": false, "id": "navigationEndpoint.watchEndpoint.videoId",
+                          "title": "shortMessage", "published": "sentTimeText", "thumb": "videoThumbnail", "read": "read",
+                          "url": "https://www.youtube.com/watch?v=%s"},
+    "musicResponsiveListItemRenderer": {"type": "music",
+                          "id": "playlistItemData.videoId|overlay.musicItemThumbnailOverlayRenderer.content.musicPlayButtonRenderer.playNavigationEndpoint.watchEndpoint.videoId",
+                          "browse": "navigationEndpoint.browseEndpoint.browseId",
+                          "title": "flexColumns.0.musicResponsiveListItemFlexColumnRenderer.text",
+                          "channel": "flexColumns.1.musicResponsiveListItemFlexColumnRenderer.text",
+                          "duration": "fixedColumns.0.musicResponsiveListItemFixedColumnRenderer.text",
+                          "thumb": "thumbnail.musicThumbnailRenderer.thumbnail",
+                          "url": "https://music.youtube.com/watch?v=%s", "browse_url": "https://music.youtube.com/browse/%s"},
+    "musicTwoRowItemRenderer": {"type": "music", "id": "navigationEndpoint.watchEndpoint.videoId",
+                          "browse": "navigationEndpoint.browseEndpoint.browseId", "title": "title", "channel": "subtitle",
+                          "thumb": "thumbnailRenderer.musicThumbnailRenderer.thumbnail",
+                          "url": "https://music.youtube.com/watch?v=%s", "browse_url": "https://music.youtube.com/browse/%s"},
+    "channelRenderer":   {"type": "channel", "require_id": false, "browse": "channelId", "title": "title",
+                          "channel": "subscriberCountText", "thumb": "thumbnail", "browse_url": "https://www.youtube.com/channel/%s"},
+    "gridChannelRenderer": {"type": "channel", "require_id": false, "browse": "channelId", "title": "title",
+                          "channel": "subscriberCountText", "thumb": "thumbnail", "browse_url": "https://www.youtube.com/channel/%s"},
+    "playlistRenderer":  {"type": "playlist", "require_id": false, "browse": "playlistId", "title": "title",
+                          "channel": "shortBylineText|longBylineText", "duration": "videoCount",
+                          "thumb": "thumbnails.0", "browse_url": "https://www.youtube.com/playlist?list=%s"},
+    "gridPlaylistRenderer": {"type": "playlist", "require_id": false, "browse": "playlistId", "title": "title",
+                          "channel": "shortBylineText", "duration": "videoCountText",
+                          "thumb": "thumbnail", "browse_url": "https://www.youtube.com/playlist?list=%s"}
+  }
+}
