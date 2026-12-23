@@ -1,0 +1,328 @@
+//! Extração do YouTube: percorre os clientes das regras até obter um endereço que realmente abre.
+//!
+//! - `innertube`: pedido em nome de cada cliente;  `player_response`: leitura da resposta;
+//! - `visitor`: identificação de visitante;        `client_health`: clientes que vêm falhando;
+//! - `player_script`, `cipher` e `js_split`: endereços protegidos.
+
+mod cipher;
+mod client_health;
+mod innertube;
+mod js_split;
+mod player_response;
+mod player_script;
+mod visitor;
+
+use serde_json::Value;
+use url::Url;
+
+use super::common::{common_hdrs, extract_between};
+use crate::config::{ep, ua};
+use crate::delivery::REFUSED;
+use crate::http_client::http_request;
+use crate::js_solver::extract_brace_block;
+use crate::media_check::{check, Verdict};
+use crate::types::{ErrorCode, ExtractResult};
+use innertube::{Client, Outcome};
+use player_response::{is_bot_check, is_members_only, LIVE_NO_HLS};
+
+pub use innertube::set_po_token as set_yt_po_token;
+
+/// Quantos visitantes novos sortear, no máximo, num mesmo pedido.
+const MAX_VISITOR_SWAPS: usize = 3;
+
+pub fn extract_yt_id(raw_url: &str) -> String {
+    let Ok(u) = Url::parse(raw_url) else {
+        return String::new();
+    };
+    let host = u.host_str().unwrap_or("").to_lowercase();
+    let segs: Vec<&str> = u.path().trim_matches('/').split('/').collect();
+    if host.contains("youtu.be") {
+        if let Some(s0) = segs.first() {
+            if s0.len() >= 10 {
+                return s0.chars().take(11).collect();
+            }
+        }
+    }
+    if segs.len() >= 2
+        && matches!(segs[0], "shorts" | "embed" | "live" | "v")
+        && segs[1].len() >= 10
+    {
+        return segs[1].chars().take(11).collect();
+    }
+    for (k, v) in u.query_pairs() {
+        if k == "v" && v.len() >= 10 {
+            return v.chars().take(11).collect();
+        }
+    }
+    String::new()
+}
+
+pub fn alt_client_shift(raw_url: &str) -> usize {
+    let Ok(u) = Url::parse(raw_url) else {
+        return 0;
+    };
+    for (k, v) in u.query_pairs() {
+        if k == "ytl_alt" && v.len() == 1 {
+            if let Some(b) = v.as_bytes().first() {
+                if b.is_ascii_digit() {
+                    return (*b - b'0') as usize;
+                }
+            }
+        }
+    }
+    0
+}
+
+/// O que fazer depois de uma recusa com motivo.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// O motivo é do próprio vídeo: nenhum cliente resolve.
+    Stop,
+    /// Pode ser só este cliente; duas recusas iguais encerram.
+    Vote,
+    /// Recusa passageira ou checagem de robô: outro visitante pode passar.
+    OtherVisitor,
+    OtherClient,
+}
+
+fn after_denial(res: &ExtractResult) -> Next {
+    match res.code() {
+        ErrorCode::RateLimited => Next::OtherVisitor,
+        ErrorCode::LoginRequired if is_bot_check(&res.error_detail) => Next::OtherVisitor,
+        ErrorCode::LiveNotSupported if res.error_detail == LIVE_NO_HLS => Next::OtherClient,
+        ErrorCode::NoMediaFound if is_members_only(&res.error_detail.to_lowercase()) => Next::Stop,
+        ErrorCode::NoMediaFound | ErrorCode::HttpNotFound => Next::Vote,
+        ErrorCode::LiveNotSupported | ErrorCode::AgeOrGeoRestricted | ErrorCode::LoginRequired => {
+            Next::Stop
+        }
+        _ => Next::OtherClient,
+    }
+}
+
+fn failure(code: ErrorCode, detail: &str, source: &str, status: i32, title: &str) -> ExtractResult {
+    ExtractResult::err(code, detail, "YouTube", source, status, 0, 0, title)
+}
+
+/// Confere o endereço que o player vai abrir primeiro.
+fn opens(res: &ExtractResult, cfg: &Value) -> bool {
+    if res.format == "live" {
+        return true; // o manifesto já foi lido ao procurar a trilha de áudio
+    }
+    let url = if res.url_audio.is_empty() {
+        &res.url_video
+    } else {
+        &res.url_audio
+    };
+    check(url, &res.headers, res.format == "hls", cfg) == Verdict::Playable
+}
+
+pub fn extract_youtube(raw_url: &str, cfg: &Value) -> ExtractResult {
+    let video_id = extract_yt_id(raw_url);
+    if video_id.is_empty() {
+        return failure(
+            ErrorCode::InvalidUrl,
+            "youtube video id not found",
+            "youtube",
+            0,
+            "",
+        );
+    }
+    let alt = alt_client_shift(raw_url);
+    if alt >= 2 {
+        // O player falhou mais de uma vez mesmo com endereço conferido: começa do zero.
+        visitor::reject(&visitor::current(&video_id, cfg));
+    }
+
+    let mut last_err = failure(
+        ErrorCode::ParseFailed,
+        "no player_client succeeded",
+        "youtube",
+        0,
+        "",
+    );
+    let mut votes = 0;
+    for client in client_order(cfg, alt) {
+        let mut swaps = if client.depends_on_visitor {
+            MAX_VISITOR_SWAPS
+        } else {
+            0
+        };
+        loop {
+            let vis = visitor::current(&video_id, cfg);
+            let blame_visitor = match innertube::request(&client, &video_id, &vis, cfg) {
+                Outcome::Unreachable(res) => return res,
+                Outcome::Stream(res) => {
+                    if opens(&res, cfg) {
+                        client_health::record(&client.name, true);
+                        if client.depends_on_visitor {
+                            visitor::confirm(&vis);
+                        }
+                        return res;
+                    }
+                    last_err = failure(
+                        ErrorCode::HttpForbidden,
+                        REFUSED,
+                        &res.source_used,
+                        403,
+                        &res.title,
+                    );
+                    true
+                }
+                Outcome::Denied(res) => {
+                    let next = after_denial(&res);
+                    votes += (next == Next::Vote) as u32;
+                    if next == Next::Stop || votes >= 2 {
+                        return res;
+                    }
+                    last_err = res;
+                    next == Next::OtherVisitor
+                }
+                Outcome::Nothing => false,
+            };
+            if blame_visitor && client.depends_on_visitor {
+                visitor::reject(&vis);
+                if swaps > 0 {
+                    swaps -= 1;
+                    continue;
+                }
+            }
+            client_health::record(&client.name, false);
+            break;
+        }
+    }
+    from_watch_page(&video_id, cfg).unwrap_or(last_err)
+}
+
+/// Clientes na ordem das regras, com os que vêm falhando no fim; nova tentativa (`alt`) começa
+/// por outro.
+fn client_order(cfg: &Value, alt: usize) -> Vec<Client> {
+    let (degraded, mut order): (Vec<_>, Vec<_>) = Client::from_rules(cfg)
+        .into_iter()
+        .partition(|c| client_health::is_degraded(&c.name));
+    order.extend(degraded);
+    if !order.is_empty() {
+        let shift = alt % order.len();
+        order.rotate_left(shift);
+    }
+    order
+}
+
+/// Último recurso: a resposta embutida na página do vídeo.
+fn from_watch_page(video_id: &str, cfg: &Value) -> Option<ExtractResult> {
+    let agent = ua(cfg, "desktop");
+    let hdrs = common_hdrs(
+        cfg,
+        "",
+        &[("Cookie", "CONSENT=YES+cb.20210328-17-p0.en+FX+100")],
+    );
+    let url = ep(cfg, "yt_watch").replace("%s", video_id);
+    let r = http_request("GET", &url, cfg, "", &agent, &hdrs, false, true, 0);
+    if !r.ok || r.status != 200 {
+        return None;
+    }
+    let at = r.body.find("ytInitialPlayerResponse")?;
+    let brace = at + r.body[at..].find('{')?;
+    let mut script = extract_between(&r.body, "\"jsUrl\":\"", "\"").to_string();
+    if script.starts_with('/') {
+        script = format!("https://www.youtube.com{script}");
+    }
+    let resolve = |fs: &[&Value]| match player_script::by_url(&script, cfg) {
+        Some(c) => innertube::resolve_formats(fs, Some(&c)),
+        None => vec![String::new(); fs.len()],
+    };
+    let mut res = player_response::parse(
+        extract_brace_block(&r.body, brace),
+        "youtube:watch_html",
+        &resolve,
+    )?;
+    if !res.ok {
+        return None;
+    }
+    res.headers.insert("User-Agent".into(), agent);
+    opens(&res, cfg).then_some(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::embedded_rules;
+
+    fn denial(code: ErrorCode, detail: &str) -> Next {
+        after_denial(&failure(code, detail, "t", 200, ""))
+    }
+
+    #[test]
+    fn decisao_depois_de_cada_recusa() {
+        assert_eq!(
+            denial(ErrorCode::RateLimited, "Tente mais tarde"),
+            Next::OtherVisitor
+        );
+        assert_eq!(
+            denial(ErrorCode::LoginRequired, "you're not a bot"),
+            Next::OtherVisitor
+        );
+        assert_eq!(
+            denial(ErrorCode::LoginRequired, "não é um robô"),
+            Next::OtherVisitor
+        );
+        assert_eq!(
+            denial(ErrorCode::LoginRequired, "vídeo privado"),
+            Next::Stop
+        );
+        assert_eq!(denial(ErrorCode::AgeOrGeoRestricted, ""), Next::Stop);
+        assert_eq!(denial(ErrorCode::NoMediaFound, "indisponível"), Next::Vote);
+        assert_eq!(denial(ErrorCode::NoMediaFound, "members-only"), Next::Stop);
+        assert_eq!(
+            denial(ErrorCode::LiveNotSupported, LIVE_NO_HLS),
+            Next::OtherClient
+        );
+        assert_eq!(denial(ErrorCode::HttpForbidden, ""), Next::OtherClient);
+    }
+
+    #[test]
+    fn nova_tentativa_comeca_por_outro_cliente() {
+        let cfg = embedded_rules();
+        let first = |alt| client_order(cfg, alt)[0].name.clone();
+        assert_ne!(first(0), first(1));
+        assert_eq!(first(0), first(client_order(cfg, 0).len()));
+        assert!(client_order(&Value::Null, 3).is_empty());
+    }
+
+    /// Player real do YouTube (rede). Rodar: cargo test --lib real_ -- --ignored
+    #[test]
+    #[ignore = "usa a rede"]
+    fn real_decifrador_com_o_player_atual() {
+        let c =
+            player_script::current(embedded_rules()).expect("player atual não pôde ser preparado");
+        assert!(c.signature_timestamp > 20_000);
+        let f = serde_json::json!({"signatureCipher":
+            "s=AOq0QJ8wRgIhAKabcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ&sp=sig&url=https%3A%2F%2Fr1.googlevideo.com%2Fvideoplayback%3Fexpire%3D1%26n%3DZdZIqFPQK-Ty8wId"});
+        let out = c
+            .resolve(&[cipher::Protected::from_format(&f).unwrap()])
+            .remove(0);
+        assert!(
+            out.contains("&sig=") && !out.contains("ZdZIqFPQK-Ty8wId"),
+            "{out}"
+        );
+    }
+
+    /// Cada cliente que usa decifrador entrega um endereço (rede).
+    #[test]
+    #[ignore = "usa a rede"]
+    fn real_clientes_com_decifrador() {
+        let cfg = embedded_rules();
+        for c in Client::from_rules(cfg)
+            .iter()
+            .filter(|c| c.name == "TVHTML5_SIMPLY" || c.name == "WEB_REMIX")
+        {
+            let vis = visitor::current("dQw4w9WgXcQ", cfg);
+            match innertube::request(c, "dQw4w9WgXcQ", &vis, cfg) {
+                Outcome::Stream(r) => println!("{}: abre={}", c.name, opens(&r, cfg)),
+                Outcome::Denied(r) | Outcome::Unreachable(r) => {
+                    panic!("{}: {}", c.name, r.error_detail)
+                }
+                Outcome::Nothing => panic!("{}: sem endereço", c.name),
+            }
+        }
+    }
+}

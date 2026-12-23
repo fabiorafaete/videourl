@@ -1,0 +1,449 @@
+//! Interpreta a resposta do YouTube: motivo de recusa e escolha dos formatos. Lógica pura: não
+//! faz rede; transformar um formato em endereço é papel de quem chama.
+
+use serde_json::Value;
+use std::collections::HashMap;
+
+use crate::locale::get_lang_country;
+use crate::types::{get_max_height, score_resolution, ErrorCode, ExtractResult};
+
+pub const LIVE_NO_HLS: &str = "live stream without HLS manifest for this client";
+
+/// Transforma formatos em endereços, na mesma ordem (vazio = não foi possível).
+pub type Resolver<'r> = dyn Fn(&[&Value]) -> Vec<String> + 'r;
+
+pub fn is_members_only(low: &str) -> bool {
+    low.contains("members-only")
+        || low.contains("members on level")
+        || low.contains("channel's members")
+        || low.contains("membros")
+}
+
+/// Recusa passageira do YouTube ("tente novamente mais tarde"): não é defeito do vídeo.
+fn is_try_later(low: &str) -> bool {
+    low.contains("try again later") || low.contains("mais tarde")
+}
+
+/// "Confirme que você não é um robô": recusa do cliente/IP, outro cliente pode funcionar.
+pub fn is_bot_check(reason: &str) -> bool {
+    let low = reason.to_lowercase();
+    low.contains("bot") || low.contains("robô")
+}
+
+fn has_word(text: &str, word: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric())
+        .any(|w| w == word)
+}
+
+fn classify_playability(j: &Value, source: &str) -> Option<ExtractResult> {
+    let ps = j.get("playabilityStatus").filter(|v| v.is_object())?;
+    let st = ps
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_uppercase();
+    let reason = ps.get("reason").and_then(|v| v.as_str()).unwrap_or("");
+    let title = j
+        .get("videoDetails")
+        .and_then(|d| d.get("title"))
+        .and_then(|t| t.as_str())
+        .unwrap_or("");
+    if st == "OK" || st.is_empty() {
+        return None;
+    }
+    let low = reason.to_lowercase();
+    if is_try_later(&low) {
+        return Some(ExtractResult::err(
+            ErrorCode::RateLimited,
+            reason,
+            "YouTube",
+            source,
+            200,
+            0,
+            0,
+            title,
+        ));
+    }
+    if low.contains("live")
+        && (low.contains("offline") || low.contains("upcoming") || low.contains("premieres"))
+    {
+        return Some(ExtractResult::err(
+            ErrorCode::LiveNotSupported,
+            reason,
+            "YouTube",
+            source,
+            200,
+            0,
+            0,
+            title,
+        ));
+    }
+    if low.contains("sign in") || low.contains("bot") || st == "LOGIN_REQUIRED" {
+        if has_word(&low, "age") || has_word(&low, "idade") {
+            return Some(ExtractResult::err(
+                ErrorCode::AgeOrGeoRestricted,
+                reason,
+                "YouTube",
+                source,
+                200,
+                0,
+                0,
+                title,
+            ));
+        }
+        return Some(ExtractResult::err(
+            ErrorCode::LoginRequired,
+            reason,
+            "YouTube",
+            source,
+            200,
+            0,
+            0,
+            title,
+        ));
+    }
+    if low.contains("country") || low.contains("region") || has_word(&low, "age") {
+        return Some(ExtractResult::err(
+            ErrorCode::AgeOrGeoRestricted,
+            reason,
+            "YouTube",
+            source,
+            200,
+            0,
+            0,
+            title,
+        ));
+    }
+    if low.contains("unavailable") || low.contains("removed") || low.contains("private") {
+        return Some(ExtractResult::err(
+            ErrorCode::HttpNotFound,
+            reason,
+            "YouTube",
+            source,
+            404,
+            0,
+            0,
+            title,
+        ));
+    }
+    if is_members_only(&low) {
+        return Some(ExtractResult::err(
+            ErrorCode::NoMediaFound,
+            reason,
+            "YouTube",
+            source,
+            200,
+            0,
+            0,
+            title,
+        ));
+    }
+    None
+}
+
+/// Motivo quando o YouTube diz que o vídeo não pode ser reproduzido.
+fn unplayable_reason(j: &Value) -> Option<String> {
+    let ps = j.get("playabilityStatus")?;
+    let status = ps.get("status")?.as_str()?.to_lowercase();
+    if !matches!(status.as_str(), "unplayable" | "error") {
+        return None;
+    }
+    let reason = ps.get("reason").and_then(Value::as_str).unwrap_or("");
+    Some(if reason.is_empty() {
+        status
+    } else {
+        reason.to_string()
+    })
+}
+
+fn text<'a>(f: &'a Value, key: &str) -> &'a str {
+    f.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn has_address(f: &Value) -> bool {
+    ["url", "signatureCipher", "cipher"]
+        .iter()
+        .any(|k| !text(f, k).is_empty())
+}
+
+/// Formatos com endereço de uma das listas da resposta.
+fn formats<'a>(streaming: &'a Value, list: &str) -> impl Iterator<Item = &'a Value> {
+    streaming
+        .get(list)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|f| has_address(f))
+}
+
+/// Melhor vídeo cujo tipo passa no filtro; em empate vale o primeiro.
+fn best_video<'a>(
+    it: impl Iterator<Item = &'a Value>,
+    wanted: impl Fn(&str) -> bool,
+) -> Option<&'a Value> {
+    let max_h = get_max_height();
+    let mut best: Option<(i32, &Value)> = None;
+    for f in it.filter(|f| wanted(text(f, "mimeType"))) {
+        let height = f.get("height").and_then(Value::as_i64).unwrap_or(0) as i32;
+        let score = score_resolution(height, max_h);
+        if score >= 0 && best.map_or(true, |(b, _)| score > b) {
+            best = Some((score, f));
+        }
+    }
+    best.map(|(_, f)| f)
+}
+
+/// Idioma do usuário primeiro; depois a trilha padrão, a original e, por fim, AAC e a taxa.
+fn audio_score(f: &Value, lang: &str) -> i64 {
+    let mut score = f.get("bitrate").and_then(Value::as_i64).unwrap_or(0);
+    if text(f, "mimeType").starts_with("audio/mp4") {
+        score += 10_000_000;
+    }
+    if let Some(track) = f.get("audioTrack").filter(|v| v.is_object()) {
+        let id = text(track, "id").to_lowercase();
+        let same_lang = !lang.is_empty()
+            && id
+                .strip_prefix(lang)
+                .is_some_and(|r| r.is_empty() || r.starts_with(['.', '-']));
+        if same_lang {
+            score += 1_000_000_000;
+        } else if track
+            .get("audioIsDefault")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            score += 500_000_000;
+        } else if text(track, "displayName")
+            .to_lowercase()
+            .contains("original")
+        {
+            score += 250_000_000;
+        }
+    }
+    score
+}
+
+fn best_audio<'a>(it: impl Iterator<Item = &'a Value>) -> Option<&'a Value> {
+    let lang = get_lang_country().0.to_lowercase();
+    let mut best: Option<(i64, &Value)> = None;
+    for f in it.filter(|f| text(f, "mimeType").starts_with("audio/")) {
+        let score = audio_score(f, &lang);
+        if best.map_or(true, |(b, _)| score > b) {
+            best = Some((score, f));
+        }
+    }
+    best.map(|(_, f)| f)
+}
+
+/// `None` = a resposta não traz endereço nem motivo aproveitável.
+pub fn parse(raw_body: &str, source: &str, resolve: &Resolver) -> Option<ExtractResult> {
+    let j: Value = serde_json::from_str(raw_body).ok()?;
+    let details = j.get("videoDetails").unwrap_or(&Value::Null);
+    let title = text(details, "title").to_string();
+    let duration = text(details, "lengthSeconds").parse::<i64>().unwrap_or(0);
+    let found = |video: String, audio: String, format: &str, dur: i64| {
+        let muxed = audio.is_empty();
+        ExtractResult::ok(
+            "YouTube",
+            source,
+            video,
+            audio,
+            muxed,
+            format,
+            title.clone(),
+            dur,
+            HashMap::new(),
+            Vec::new(),
+        )
+    };
+    let streaming = j.get("streamingData").filter(|v| v.is_object());
+    let hls = streaming.map_or("", |s| text(s, "hlsManifestUrl"));
+
+    let flag = |k: &str| details.get(k).and_then(Value::as_bool).unwrap_or(false);
+    if flag("isLiveContent") && flag("isLive") {
+        return Some(if hls.starts_with("https://") {
+            found(hls.into(), String::new(), "live", 0)
+        } else {
+            ExtractResult::err(
+                ErrorCode::LiveNotSupported,
+                LIVE_NO_HLS,
+                "YouTube",
+                source,
+                200,
+                0,
+                0,
+                &title,
+            )
+        });
+    }
+
+    if let Some(s) = streaming {
+        let adaptive = || formats(s, "adaptiveFormats");
+        let audio = best_audio(adaptive());
+        // Áudio e vídeo separados primeiro: o MP4 único costuma ser recusado pelo servidor.
+        // Vídeo separado sem áudio não serve: sairia mudo.
+        let separate = [
+            (
+                best_video(adaptive(), |m| {
+                    m.starts_with("video/mp4") && m.contains("avc1")
+                }),
+                "mp4",
+            ),
+            (
+                best_video(adaptive(), |m| m.starts_with("video/") && m.contains("vp9")),
+                "webm",
+            ),
+        ];
+        for (video, format) in separate {
+            let (Some(v), Some(a)) = (video, audio) else {
+                continue;
+            };
+            if let [v, a] = resolve(&[v, a]).as_slice() {
+                if !v.is_empty() && !a.is_empty() {
+                    return Some(found(v.clone(), a.clone(), format, duration));
+                }
+            }
+        }
+        if let Some(m) = best_video(formats(s, "formats"), |m| m.contains("video/mp4")) {
+            if let Some(url) = resolve(&[m]).into_iter().find(|u| !u.is_empty()) {
+                return Some(found(url, String::new(), "mp4", duration));
+            }
+        }
+        if !hls.is_empty() {
+            return Some(found(hls.into(), String::new(), "hls", duration));
+        }
+    }
+
+    classify_playability(&j, source).or_else(|| {
+        let why = unplayable_reason(&j)?;
+        Some(ExtractResult::err(
+            ErrorCode::NoMediaFound,
+            &why,
+            "YouTube",
+            source,
+            200,
+            0,
+            0,
+            &title,
+        ))
+    })
+}
+
+pub fn best_live_audio(master: &str) -> String {
+    let mut best = String::new();
+    let mut best_score = -1i32;
+    for line in master.lines() {
+        if !line.starts_with("#EXT-X-MEDIA:") || !line.contains("TYPE=AUDIO") {
+            continue;
+        }
+        let Some(i) = line.find("URI=\"") else {
+            continue;
+        };
+        let rest = &line[i + 5..];
+        let Some(j) = rest.find('"') else {
+            continue;
+        };
+        let uri = &rest[..j];
+        if !uri.starts_with("https://") {
+            continue;
+        }
+        let score = if uri.contains("/itag/234/") {
+            3
+        } else if uri.contains("/itag/233/") {
+            2
+        } else if line.contains("DEFAULT=YES") {
+            1
+        } else {
+            0
+        };
+        if score > best_score {
+            best_score = score;
+            best = uri.to_string();
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const MUX: &str = r#""formats":[{"itag":18,"mimeType":"video/mp4; codecs=\"avc1, mp4a\"","height":360,"url":"https://m/mux"}]"#;
+    const VID: &str = r#"{"itag":136,"mimeType":"video/mp4; codecs=\"avc1\"","height":720,"url":"https://m/vid"}"#;
+    const AUD: &str = r#"{"itag":140,"mimeType":"audio/mp4; codecs=\"mp4a\"","bitrate":128000,"url":"https://m/aud"}"#;
+
+    fn parse(streaming: &str) -> ExtractResult {
+        let body = format!(r#"{{"videoDetails":{{"title":"T"}},"streamingData":{{{streaming}}}}}"#);
+        super::parse(&body, "t", &|fs| {
+            fs.iter().map(|f| text(f, "url").to_string()).collect()
+        })
+        .unwrap()
+    }
+
+    fn playability(status: &str, reason: &str) -> Option<ErrorCode> {
+        let j = json!({"playabilityStatus": {"status": status, "reason": reason}});
+        classify_playability(&j, "t").map(|r| r.code())
+    }
+
+    #[test]
+    fn prefere_audio_e_video_separados_ao_mp4_unico() {
+        let r = parse(&format!(r#"{MUX},"adaptiveFormats":[{VID},{AUD}]"#));
+        assert_eq!(
+            (r.url_video.as_str(), r.url_audio.as_str()),
+            ("https://m/vid", "https://m/aud")
+        );
+        assert!(!r.is_muxed);
+    }
+
+    #[test]
+    fn sem_audio_separado_usa_o_mp4_unico_e_nunca_video_mudo() {
+        let r = parse(&format!(r#"{MUX},"adaptiveFormats":[{VID}]"#));
+        assert_eq!(r.url_video, "https://m/mux");
+        assert!(r.is_muxed && r.url_audio.is_empty());
+    }
+
+    #[test]
+    fn recusa_passageira_nao_vira_video_indisponivel() {
+        let pt = "Este conteúdo não está disponível. Tente novamente mais tarde.";
+        let en = "This content isn't available, try again later.";
+        assert_eq!(playability("UNPLAYABLE", pt), Some(ErrorCode::RateLimited));
+        assert_eq!(playability("UNPLAYABLE", en), Some(ErrorCode::RateLimited));
+        assert_eq!(playability("ERROR", "Este vídeo não está disponível"), None);
+        assert_eq!(playability("OK", ""), None);
+    }
+
+    #[test]
+    fn idade_so_como_palavra_inteira() {
+        assert_eq!(
+            playability("LOGIN_REQUIRED", "Sign in to confirm your age"),
+            Some(ErrorCode::AgeOrGeoRestricted)
+        );
+        assert_eq!(
+            playability("LOGIN_REQUIRED", "Faça login para confirmar sua idade"),
+            Some(ErrorCode::AgeOrGeoRestricted)
+        );
+        assert_eq!(
+            playability("LOGIN_REQUIRED", "Sign in to confirm you're not a bot"),
+            Some(ErrorCode::LoginRequired)
+        );
+        assert_eq!(playability("UNPLAYABLE", "Veja a mensagem"), None);
+    }
+
+    #[test]
+    fn endereco_que_nao_resolve_cai_para_o_proximo_formato() {
+        let body = format!(r#"{{"streamingData":{{{MUX},"adaptiveFormats":[{VID},{AUD}]}}}}"#);
+        let only_mux = |fs: &[&Value]| {
+            fs.iter()
+                .map(|f| text(f, "url").to_string())
+                .map(|u| if u.ends_with("mux") { u } else { String::new() })
+                .collect()
+        };
+        assert_eq!(
+            super::parse(&body, "t", &only_mux).unwrap().url_video,
+            "https://m/mux"
+        );
+        assert!(super::parse(&body, "t", &|fs| vec![String::new(); fs.len()]).is_none());
+        assert!(super::parse("lixo", "t", &|_| Vec::new()).is_none());
+    }
+}
