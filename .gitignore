@@ -1,0 +1,44 @@
+# Rust & Cargo build artifacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# Compiled native binaries & libraries
+*.dll
+*.so
+*.dylib
+*.exe
+*.lib
+*.a
+*.o
+*.obj
+*.exp
+*.apk
+*.aab
+
+# Local secrets, cookies, tokens & databases
+.env
+.env.*
+*cookie*
+cookies.txt
+*.key
+*.pem
+*.p12
+*.jks
+*.keystore
+*.sqlite
+*.sqlite3
+*.db
+
+# Logs, backups & temp files
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+
+# IDEs & local agent state
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

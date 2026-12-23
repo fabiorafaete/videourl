@@ -1,0 +1,21 @@
+# Default to LF for cross-platform consistency
+* text=auto eol=lf
+
+# Rust, C, Markdown, JSON, YAML, TOML
+*.rs text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+
+# Windows scripts
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Linguist overrides for accurate GitHub language detection
+third_party/** linguist-vendored
+docs/** linguist-documentation
