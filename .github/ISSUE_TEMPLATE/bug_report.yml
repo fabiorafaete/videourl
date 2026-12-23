@@ -1,0 +1,38 @@
+name: Bug Report
+description: Report a bug in videourl extraction, FFI/C-ABI, or platform builds
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Warning:** Never paste `cookies.txt`, `SAPISID`, `SID`, or personal tokens here.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clear summary of what happened vs what you expected.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Library Version (`get_version()`)
+      placeholder: e.g., 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target Platform
+      options:
+        - Windows (x86_64)
+        - Android (arm64-v8a / armeabi-v7a)
+        - Linux
+        - macOS
+    validations:
+      required: true
+  - type: textarea
+    id: error_json
+    attributes:
+      label: Error Code / Sanitized Output
+      description: Include `errorCode`, `errorName`, and `errorDetail` (without cookies or private URLs).

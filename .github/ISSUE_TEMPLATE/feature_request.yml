@@ -1,0 +1,18 @@
+name: Feature Request
+description: Suggest an enhancement, new extractor, or FFI improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What are you trying to accomplish?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the expected C-ABI, rule, or extractor behavior.
+    validations:
+      required: true
