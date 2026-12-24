@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - YouTube videos made for kids failed with "video not available" (rules 2.5.0).
   - Cause: YouTube refuses these videos to `VISIONOS` and `ANDROID_VR`, the first two clients of `yt_clients`. Two refusals are taken as "the video does not exist", so the search ended before a client that could play them.
   - Solution: the new `ANDROID_KIDS` client is always the second one asked, on every `ytl_alt` attempt. It is marked `kids_only`: it refuses ordinary videos by design, so its refusal counts neither against the video nor against the health of the client.
+- `search_videos` answers always have the `retryable` field, and an internal panic returns the search format instead of the extraction one.
+- `include/videourl.h` declares `shutdown()` outside Windows through `videourl_shutdown()`, the name the library exports there.
 
 ## [0.1.0-alpha] - 2026-12-23
 ### Added
