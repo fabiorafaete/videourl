@@ -13,7 +13,7 @@
 - `delivery.rs`, `media_check.rs`: Stream reachability checks and delivery normalization.
 - `extractors/`:
   - `mod.rs`, `common.rs`: URL normalization, retry cache keys, and platform dispatch.
-  - `youtube/`: Modular YouTube extractor (`mod.rs`, `cipher.rs`, `client_health.rs`, `innertube.rs`, `js_split.rs`, `player_response.rs`, `player_script.rs`, `visitor.rs`).
+  - `youtube/`: Modular YouTube extractor (`mod.rs`, `account.rs`, `cipher.rs`, `client_health.rs`, `innertube.rs`, `js_split.rs`, `player_response.rs`, `player_script.rs`, `visitor.rs`).
   - `tiktok.rs`, `instagram.rs`, `kwai.rs`, `others.rs`: Platform-specific and generic extractors.
 - `search.rs`, `feeds.rs`, `yt_actions.rs`: Search, authenticated YouTube / YouTube Music feeds (`SAPISIDHASH`), and account actions.
 - `lib.rs`: C-ABI exports (`extern "C"`), `catch_unwind` boundary, `get_version()`, and `malloc`/`free_result` ownership.
