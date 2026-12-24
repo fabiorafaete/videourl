@@ -1,5 +1,5 @@
 {
-  "version": "2.5.0",
+  "version": "2.6.0",
   "rules_update_url": "https://videourl.pages.dev/rules.json",
   "http_timeout_sec": 10,
   "max_response_bytes": 4194304,
@@ -132,6 +132,8 @@
     "music_library": {"host": "ytm", "client": "web_remix", "path": "browse?prettyPrint=false", "auth": "required", "body": {"browseId": "FEmusic_library_landing"}},
     "music_history": {"host": "ytm", "client": "web_remix", "path": "browse?prettyPrint=false", "auth": "required", "body": {"browseId": "FEmusic_history"}},
     "search":        {"host": "yt",  "client": "web",       "path": "search?prettyPrint=false", "auth": "optional", "body": {"query": "%q"}},
+    "live_search":   {"host": "yt",  "client": "web",       "path": "search?prettyPrint=false", "auth": "optional",
+                      "body": {"query": "%q", "params": "EgJAAQ%3D%3D"}},
     "music_search":  {"host": "ytm", "client": "web_remix", "path": "search?prettyPrint=false", "auth": "optional",
                       "body": {"query": "%q", "params": "EgWKAQIIAWoMEA4QChADEAQQCRAF"}},
     "music_search_playlists":  {"host": "ytm", "client": "web_remix", "path": "search?prettyPrint=false", "auth": "optional",
@@ -140,6 +142,7 @@
     "yt_browse":     {"host": "yt",  "client": "web",       "path": "browse?prettyPrint=false", "auth": "optional", "body": {"browseId": "%q"}},
     "music_browse":  {"host": "ytm", "client": "web_remix", "path": "browse?prettyPrint=false", "auth": "optional", "body": {"browseId": "%q"}}
   },
+  "yt_live_marks": ["BADGE_STYLE_TYPE_LIVE_NOW", "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE", "liveBadgeRenderer"],
   "yt_feed_continuations": [
     "continuationItemRenderer.continuationEndpoint.continuationCommand.token",
     "continuationItemRenderer.continuationEndpoint.getNotificationMenuEndpoint.ctoken",

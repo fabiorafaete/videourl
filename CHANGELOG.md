@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `get_version()` C-ABI export and decoupled update-check design (`docs/UPDATE_STRATEGY.md`).
 - Community documentation (`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `AGENTS.md`) and GitHub Actions CI.
 
+- Live broadcasts in the feeds (rules 2.6.0).
+  - Every item has the `live` field, read from the badge of YouTube and never from the title. A live item has no `duration`.
+  - The new `live_search` feed only finds what is being broadcast now.
+
 ### Fixed
 - YouTube videos made for kids failed with "video not available" (rules 2.5.0).
   - Cause: YouTube refuses these videos to `VISIONOS` and `ANDROID_VR`, the first two clients of `yt_clients`. Two refusals are taken as "the video does not exist", so the search ended before a client that could play them.
