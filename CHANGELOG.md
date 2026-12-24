@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Live broadcasts in the feeds (rules 2.6.0).
   - Every item has the `live` field, read from the badge of YouTube and never from the title. A live item has no `duration`.
   - The new `live_search` feed only finds what is being broadcast now.
+  - The new `music_search_videos` feed searches the videos of YouTube Music, where artists keep their stations.
 
 ### Fixed
 - Live broadcasts, and sometimes songs, failed with "sign in to confirm you're not a bot" (rules 2.7.0).

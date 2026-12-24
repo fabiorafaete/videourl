@@ -145,6 +145,8 @@
                       "body": {"query": "%q", "params": "EgJAAQ%3D%3D"}},
     "music_search":  {"host": "ytm", "client": "web_remix", "path": "search?prettyPrint=false", "auth": "optional",
                       "body": {"query": "%q", "params": "EgWKAQIIAWoMEA4QChADEAQQCRAF"}},
+    "music_search_videos":  {"host": "ytm", "client": "web_remix", "path": "search?prettyPrint=false", "auth": "optional",
+                      "body": {"query": "%q", "params": "EgWKAQIQAWoMEA4QChADEAQQCRAF"}},
     "music_search_playlists":  {"host": "ytm", "client": "web_remix", "path": "search?prettyPrint=false", "auth": "optional",
                       "body": {"query": "%q", "params": "EgeKAQQoAEABagwQDhAKEAMQBRAJEAQ%3D"}},
     "account":       {"host": "yt",  "client": "web",       "path": "account/account_menu?prettyPrint=false", "auth": "required", "body": {}},
