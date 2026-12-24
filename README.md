@@ -68,6 +68,15 @@ cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 30 -o ./out/jniLibs build --r
 ## Cookie Support
 Host applications can pass Netscape `cookies.txt` content or `Cookie:` headers at runtime via `set_cookies("youtube", raw)` or `load_cookies_file(path)` to access authenticated feeds, playlists, and age-restricted streams. Cookies are kept isolated per root domain in memory and are **never** logged or returned in extraction JSON payloads.
 
+The account is not used to open a video that works without it. When YouTube answers "sign in to confirm you're not a bot", which is common for live broadcasts, the same request is repeated once in the name of the connected account (`yt_signed_clients` in `config/rules.json`).
+
+## Live Broadcasts
+- `live_search` finds only what is being broadcast now. `music_search_videos` searches the videos of YouTube Music, which include the stations of artists; keep the items with `"live": true`.
+- Every feed item has `live`, read from the badge of YouTube (`yt_live_marks`). Titles are no evidence: "live" is also the name of concert recordings.
+- A broadcast is extracted with `"format": "live"`. `urlAudio` is an HLS playlist that expires in a few hours: ask for it again then, and start at the live edge instead of position 0.
+
+How a video is opened, client by client, is in [docs/YOUTUBE_ACCESS.md](docs/YOUTUBE_ACCESS.md).
+
 ## Update Strategy (Design Only)
 `videourl` does **not** self-overwrite binaries at runtime. Host applications can query `get_version()` (library semver) and `get_rules_version()` / `update_rules_json()` to manage updates cleanly out-of-band. See [docs/UPDATE_STRATEGY.md](docs/UPDATE_STRATEGY.md).
 

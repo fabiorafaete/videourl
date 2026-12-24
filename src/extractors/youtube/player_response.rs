@@ -361,13 +361,58 @@ pub fn best_live_audio(master: &str) -> String {
             best = uri.to_string();
         }
     }
+    if best.is_empty() {
+        best = lightest_variant(master);
+    }
     best
+}
+
+/// Web clients send sound and picture together. The lightest variant with full quality sound (AAC-LC) avoids
+/// spending data, and stopping, because of a picture nobody sees.
+fn lightest_variant(master: &str) -> String {
+    let mut best: Option<((bool, u64), &str)> = None;
+    let mut lines = master.lines();
+    while let Some(line) = lines.next() {
+        let Some(info) = line.strip_prefix("#EXT-X-STREAM-INF:") else {
+            continue;
+        };
+        let Some(uri) = lines.next().filter(|u| u.starts_with("https://")) else {
+            continue;
+        };
+        if !info.contains("mp4a") {
+            continue;
+        }
+        let bandwidth = info
+            .split(',')
+            .find_map(|p| p.strip_prefix("BANDWIDTH="))
+            .and_then(|b| b.parse().ok())
+            .unwrap_or(u64::MAX);
+        let rank = (!info.contains("mp4a.40.2"), bandwidth);
+        if best.map_or(true, |(b, _)| rank < b) {
+            best = Some((rank, uri));
+        }
+    }
+    best.map(|(_, uri)| uri.to_string()).unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn live_without_separate_sound_uses_the_lightest_variant() {
+        let master = "#EXTM3U\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=290288,CODECS=\"mp4a.40.5,avc1.42c00b\"\nhttps://m/91\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=2969452,CODECS=\"avc1.4d401f,mp4a.40.2\"\nhttps://m/95\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=1209862,CODECS=\"avc1.4d401e,mp4a.40.2\"\nhttps://m/93\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=100,CODECS=\"avc1.4d401e\"\nhttps://m/mute\n";
+        assert_eq!(best_live_audio(master), "https://m/93");
+        assert_eq!(
+            best_live_audio("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1"),
+            ""
+        );
+    }
 
     const MUX: &str = r#""formats":[{"itag":18,"mimeType":"video/mp4; codecs=\"avc1, mp4a\"","height":360,"url":"https://m/mux"}]"#;
     const VID: &str = r#"{"itag":136,"mimeType":"video/mp4; codecs=\"avc1\"","height":720,"url":"https://m/vid"}"#;

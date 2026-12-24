@@ -2,8 +2,10 @@
 //!
 //! - `innertube`: pedido em nome de cada cliente;  `player_response`: leitura da resposta;
 //! - `visitor`: identificação de visitante;        `client_health`: clientes que vêm falhando;
+//! - `account`: when the account of the person is used;
 //! - `player_script`, `cipher` e `js_split`: endereços protegidos.
 
+mod account;
 mod cipher;
 mod client_health;
 mod innertube;
@@ -18,7 +20,7 @@ use url::Url;
 use super::common::{common_hdrs, extract_between};
 use crate::config::{ep, ua};
 use crate::delivery::REFUSED;
-use crate::http_client::http_request;
+use crate::http_client::{http_request, yt_session_info};
 use crate::js_solver::extract_brace_block;
 use crate::media_check::{check, Verdict};
 use crate::types::{ErrorCode, ExtractResult};
@@ -91,7 +93,7 @@ fn after_denial(res: &ExtractResult, kids_only: bool) -> Next {
     match res.code() {
         _ if kids_only => Next::NotForKids,
         ErrorCode::RateLimited => Next::OtherVisitor,
-        ErrorCode::LoginRequired if is_bot_check(&res.error_detail) => Next::OtherVisitor,
+        ErrorCode::LoginRequired if asks_for_login(res) => Next::OtherVisitor,
         ErrorCode::LiveNotSupported if res.error_detail == LIVE_NO_HLS => Next::OtherClient,
         ErrorCode::NoMediaFound if is_members_only(&res.error_detail.to_lowercase()) => Next::Stop,
         ErrorCode::NoMediaFound | ErrorCode::HttpNotFound => Next::Vote,
@@ -144,11 +146,17 @@ pub fn extract_youtube(raw_url: &str, cfg: &Value) -> ExtractResult {
         "",
     );
     let mut votes = 0;
+    let mut account = account::Access::new(&yt_session_info());
+    if account.goes_first() {
+        if let Some(res) = with_account(&mut account, &video_id, cfg) {
+            return res;
+        }
+    }
     for client in client_order(cfg, alt) {
-        let mut swaps = if client.depends_on_visitor {
-            MAX_VISITOR_SWAPS
-        } else {
-            0
+        let mut swaps = match (client.depends_on_visitor, account.available()) {
+            (true, false) => MAX_VISITOR_SWAPS,
+            (true, true) => 1, // the account solves it sooner than drawing visitors
+            (false, _) => 0,
         };
         loop {
             let vis = visitor::current(&video_id, cfg);
@@ -193,10 +201,38 @@ pub fn extract_youtube(raw_url: &str, cfg: &Value) -> ExtractResult {
                 }
             }
             client_health::record(&client.name, false);
+            if account.available() && asks_for_login(&last_err) {
+                if let Some(res) = with_account(&mut account, &video_id, cfg) {
+                    return res;
+                }
+            }
             break;
         }
     }
     from_watch_page(&video_id, cfg).unwrap_or(last_err)
+}
+
+/// "Sign in to confirm you're not a bot".
+fn asks_for_login(res: &ExtractResult) -> bool {
+    res.code() == ErrorCode::LoginRequired && is_bot_check(&res.error_detail)
+}
+
+/// YouTube asked for a login: the same request in the name of the account the person connected.
+fn with_account(
+    access: &mut account::Access,
+    video_id: &str,
+    cfg: &Value,
+) -> Option<ExtractResult> {
+    access.used();
+    for client in Client::signed(cfg) {
+        if let Outcome::Stream(res) = innertube::request(&client, video_id, "", cfg) {
+            if opens(&res, cfg) {
+                access.worked();
+                return Some(res);
+            }
+        }
+    }
+    None
 }
 
 /// Clientes na ordem das regras, com os que vêm falhando no fim; nova tentativa (`alt`) começa
@@ -259,6 +295,17 @@ mod tests {
 
     fn denial(code: ErrorCode, detail: &str) -> Next {
         after_denial(&failure(code, detail, "t", 200, ""), false)
+    }
+
+    #[test]
+    fn account_is_only_for_the_robot_check() {
+        let asks = |code, why| asks_for_login(&failure(code, why, "t", 200, ""));
+        assert!(asks(
+            ErrorCode::LoginRequired,
+            "Faça login para confirmar que você não é um bot"
+        ));
+        assert!(!asks(ErrorCode::LoginRequired, "vídeo privado"));
+        assert!(!asks(ErrorCode::NoMediaFound, "bot"));
     }
 
     #[test]

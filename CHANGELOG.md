@@ -11,8 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cookie-authenticated YouTube / YouTube Music feeds, search, and account actions.
 - `get_version()` C-ABI export and decoupled update-check design (`docs/UPDATE_STRATEGY.md`).
 - Community documentation (`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `AGENTS.md`) and GitHub Actions CI.
+- Live broadcasts in the feeds (rules 2.6.0).
+  - Every item has the `live` field, read from the badge of YouTube and never from the title. A live item has no `duration`.
+  - The new `live_search` feed only finds what is being broadcast now.
+  - The new `music_search_videos` feed searches the videos of YouTube Music, where artists keep their stations.
 
 ### Fixed
+- Live broadcasts, and sometimes songs, failed with "sign in to confirm you're not a bot" (rules 2.7.0).
+  - Cause: YouTube asks some networks for a login, mostly for broadcasts. Every client of `yt_clients` is anonymous, so all of them were refused, even with an account connected through `set_cookies`.
+  - Solution: after that refusal, and only then, the clients of `yt_signed_clients` ask in the name of the connected account. Without an account the answer is still `ERR_LOGIN_REQUIRED`.
+  - Web clients send broadcasts with the `n` challenge in the path of the manifest, now solved, and without separate sound: the lightest variant with AAC-LC sound is chosen.
+- A live manifest that does not open is no longer returned as a success.
 - YouTube videos made for kids failed with "video not available" (rules 2.5.0).
   - Cause: YouTube refuses these videos to `VISIONOS` and `ANDROID_VR`, the first two clients of `yt_clients`. Two refusals are taken as "the video does not exist", so the search ended before a client that could play them.
   - Solution: the new `ANDROID_KIDS` client is always the second one asked, on every `ytl_alt` attempt. It is marked `kids_only`: it refuses ordinary videos by design, so its refusal counts neither against the video nor against the health of the client.

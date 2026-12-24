@@ -1,5 +1,5 @@
 {
-  "version": "2.5.0",
+  "version": "2.7.0",
   "rules_update_url": "https://videourl.pages.dev/rules.json",
   "http_timeout_sec": 10,
   "max_response_bytes": 4194304,
@@ -21,6 +21,7 @@
     "bot": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
     "cli": "curl/8.0",
     "yt_visionos": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+    "yt_tv": "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
     "yt_android_vr": "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
     "yt_android_kids": "com.google.android.apps.youtube.kids/10.20.0 (Linux; U; Android 14) gzip",
     "yt_android": "com.google.android.youtube/21.26.364 (Linux; U; Android 14; en_US) gzip",
@@ -38,9 +39,17 @@
     "yt_tv_simply_id": "75",
     "yt_web_remix": "1.20251210.01.00",
     "yt_web_remix_id": "67",
+    "yt_tv": "5.20251105",
+    "yt_tv_id": "7",
+    "yt_web": "2.20251212.01.00",
+    "yt_web_id": "1",
     "ig_app_id": "936619743392459",
     "twitch_client_id": "kimne78kx3ncx6brgo4mv6wki5h1ko"
   },
+  "yt_signed_clients": [
+    {"name": "TVHTML5", "version_key": "yt_tv", "id_key": "yt_tv_id", "ua_key": "yt_tv", "ciphered": true},
+    {"name": "WEB", "version_key": "yt_web", "id_key": "yt_web_id", "ua_key": "yt_visionos", "ciphered": true}
+  ],
   "yt_clients": [
     {"name": "VISIONOS", "version_key": "yt_visionos", "id_key": "yt_visionos_id", "ua_key": "yt_visionos", "depends_on_visitor": true},
     {"name": "ANDROID_KIDS", "version_key": "yt_android_kids", "id_key": "yt_android_kids_id", "ua_key": "yt_android_kids", "kids_only": true},
@@ -132,14 +141,19 @@
     "music_library": {"host": "ytm", "client": "web_remix", "path": "browse?prettyPrint=false", "auth": "required", "body": {"browseId": "FEmusic_library_landing"}},
     "music_history": {"host": "ytm", "client": "web_remix", "path": "browse?prettyPrint=false", "auth": "required", "body": {"browseId": "FEmusic_history"}},
     "search":        {"host": "yt",  "client": "web",       "path": "search?prettyPrint=false", "auth": "optional", "body": {"query": "%q"}},
+    "live_search":   {"host": "yt",  "client": "web",       "path": "search?prettyPrint=false", "auth": "optional",
+                      "body": {"query": "%q", "params": "EgJAAQ%3D%3D"}},
     "music_search":  {"host": "ytm", "client": "web_remix", "path": "search?prettyPrint=false", "auth": "optional",
                       "body": {"query": "%q", "params": "EgWKAQIIAWoMEA4QChADEAQQCRAF"}},
+    "music_search_videos":  {"host": "ytm", "client": "web_remix", "path": "search?prettyPrint=false", "auth": "optional",
+                      "body": {"query": "%q", "params": "EgWKAQIQAWoMEA4QChADEAQQCRAF"}},
     "music_search_playlists":  {"host": "ytm", "client": "web_remix", "path": "search?prettyPrint=false", "auth": "optional",
                       "body": {"query": "%q", "params": "EgeKAQQoAEABagwQDhAKEAMQBRAJEAQ%3D"}},
     "account":       {"host": "yt",  "client": "web",       "path": "account/account_menu?prettyPrint=false", "auth": "required", "body": {}},
     "yt_browse":     {"host": "yt",  "client": "web",       "path": "browse?prettyPrint=false", "auth": "optional", "body": {"browseId": "%q"}},
     "music_browse":  {"host": "ytm", "client": "web_remix", "path": "browse?prettyPrint=false", "auth": "optional", "body": {"browseId": "%q"}}
   },
+  "yt_live_marks": ["BADGE_STYLE_TYPE_LIVE_NOW", "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE", "liveBadgeRenderer"],
   "yt_feed_continuations": [
     "continuationItemRenderer.continuationEndpoint.continuationCommand.token",
     "continuationItemRenderer.continuationEndpoint.getNotificationMenuEndpoint.ctoken",

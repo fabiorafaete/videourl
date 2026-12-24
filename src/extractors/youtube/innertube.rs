@@ -8,10 +8,13 @@ use super::cipher::{Cipher, Protected};
 use super::player_response::{best_live_audio, parse};
 use super::player_script;
 use crate::config::{cv, ep, ua};
+use crate::delivery::REFUSED;
 use crate::extractors::common::classify_http_fail;
-use crate::http_client::http_request;
+use crate::http_client::{build_yt_auth_header, http_request};
 use crate::locale::get_lang_country;
-use crate::types::ExtractResult;
+use crate::types::{ErrorCode, ExtractResult};
+
+const ORIGIN: &str = "https://www.youtube.com";
 
 static PO_TOKEN: Lazy<RwLock<String>> = Lazy::new(|| RwLock::new(String::new()));
 
@@ -37,11 +40,22 @@ pub struct Client {
     pub depends_on_visitor: bool,
     /// Only plays videos made for kids, which most clients refuse. Its refusal says nothing about the video.
     pub kids_only: bool,
+    /// Asks in the name of the account the person connected.
+    signed: bool,
 }
 
 impl Client {
     pub fn from_rules(cfg: &Value) -> Vec<Self> {
-        let list = cfg.get("yt_clients").and_then(Value::as_array);
+        Self::from_list(cfg, "yt_clients", false)
+    }
+
+    /// Only for when YouTube asks for a login: the account stays out of everything that works without it.
+    pub fn signed(cfg: &Value) -> Vec<Self> {
+        Self::from_list(cfg, "yt_signed_clients", true)
+    }
+
+    fn from_list(cfg: &Value, key: &str, signed: bool) -> Vec<Self> {
+        let list = cfg.get(key).and_then(Value::as_array);
         list.into_iter()
             .flatten()
             .filter_map(|c| {
@@ -60,6 +74,7 @@ impl Client {
                     ciphered: flag("ciphered"),
                     depends_on_visitor: flag("depends_on_visitor"),
                     kids_only: flag("kids_only"),
+                    signed,
                 })
             })
             .collect()
@@ -114,8 +129,17 @@ pub fn request(c: &Client, video_id: &str, visitor: &str, cfg: &Value) -> Outcom
     }
     let mut hdrs = vec![
         ("Content-Type".into(), "application/json".into()),
-        ("Origin".into(), "https://www.youtube.com".into()),
+        ("Origin".into(), ORIGIN.into()),
     ];
+    if c.signed {
+        let auth = build_yt_auth_header(ORIGIN);
+        if auth.is_empty() {
+            return Outcome::Nothing;
+        }
+        hdrs.push(("Authorization".into(), auth));
+        hdrs.push(("X-Goog-AuthUser".into(), "0".into()));
+        hdrs.push(("X-Origin".into(), ORIGIN.into()));
+    }
     if !c.id.is_empty() {
         hdrs.push(("X-YouTube-Client-Name".into(), c.id.clone()));
         hdrs.push(("X-YouTube-Client-Version".into(), c.version.clone()));
@@ -128,8 +152,8 @@ pub fn request(c: &Client, video_id: &str, visitor: &str, cfg: &Value) -> Outcom
         &payload,
         &c.user_agent,
         &hdrs,
-        false,
-        true,
+        c.signed,
+        !c.signed,
         0,
     );
     if !r.ok || r.status == 429 {
@@ -149,6 +173,7 @@ pub fn request(c: &Client, video_id: &str, visitor: &str, cfg: &Value) -> Outcom
     res.headers
         .insert("User-Agent".into(), c.user_agent.clone());
     if res.format == "live" {
+        res.url_video = open_manifest(&res.url_video, cipher.as_deref());
         let m = http_request(
             "GET",
             &res.url_video,
@@ -160,11 +185,45 @@ pub fn request(c: &Client, video_id: &str, visitor: &str, cfg: &Value) -> Outcom
             true,
             2 * 1024 * 1024,
         );
-        if m.ok && m.status == 200 {
-            res.url_audio = best_live_audio(&m.body);
+        if !m.ok || m.status != 200 {
+            return Outcome::Denied(ExtractResult::err(
+                ErrorCode::HttpForbidden,
+                REFUSED,
+                "YouTube",
+                &source,
+                m.status,
+                0,
+                0,
+                &res.title,
+            ));
         }
+        res.url_audio = best_live_audio(&m.body);
     }
     Outcome::Stream(res)
+}
+
+/// Web clients protect the live manifest too, with the `n` in the path: `/n/VALUE/`.
+fn manifest_n(url: &str) -> Option<&str> {
+    let value = url.split_once("/n/")?.1.split('/').next()?;
+    (!value.is_empty()).then_some(value)
+}
+
+/// The manifest with its `n` solved; the same address when there is nothing to solve.
+fn open_manifest(url: &str, cipher: Option<&Cipher>) -> String {
+    let (Some(n), Some(c)) = (manifest_n(url), cipher) else {
+        return url.into();
+    };
+    let asked = json!({ "url": format!("{ORIGIN}/videoplayback?n={n}") });
+    let solved = Protected::from_format(&asked).and_then(|p| c.resolve(&[p]).pop());
+    let new_n = solved.and_then(|u| {
+        let u = url::Url::parse(&u).ok()?;
+        let found = u.query_pairs().find(|(k, _)| k == "n")?.1.into_owned();
+        Some(found)
+    });
+    match new_n.filter(|v| !v.is_empty()) {
+        Some(v) => url.replacen(&format!("/n/{n}/"), &format!("/n/{v}/"), 1),
+        None => url.into(),
+    }
 }
 
 /// Endereços dos formatos. Sem decifrador, só servem os que já vêm abertos.
@@ -235,6 +294,27 @@ mod tests {
         assert!(kids < 2, "two votes end the search before reaching it");
         assert_eq!(all.iter().filter(|c| c.kids_only).count(), 1);
         assert!(!all[kids].id.is_empty() && !all[kids].ciphered);
+    }
+
+    #[test]
+    fn signed_clients_are_a_separate_list() {
+        let signed = Client::signed(embedded_rules());
+        assert!(!signed.is_empty());
+        assert!(signed
+            .iter()
+            .all(|c| c.signed && c.ciphered && !c.version.is_empty() && !c.id.is_empty()));
+        assert!(Client::from_rules(embedded_rules())
+            .iter()
+            .all(|c| !c.signed));
+        assert!(Client::signed(&json!({"yt_clients": [{"name": "WEB"}]})).is_empty());
+    }
+
+    #[test]
+    fn n_of_a_live_manifest() {
+        let url = "https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1/n/AbC-1/x/2";
+        assert_eq!(manifest_n(url), Some("AbC-1"));
+        assert_eq!(manifest_n("https://m/api/manifest/hls_variant/x"), None);
+        assert_eq!(open_manifest(url, None), url);
     }
 
     #[test]

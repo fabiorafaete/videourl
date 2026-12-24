@@ -152,7 +152,28 @@ fn thumb_of(n: Option<&Value>) -> String {
     String::new()
 }
 
-fn build_item(r: &Value, spec: &Value) -> Option<Value> {
+fn string_list(cfg: &Value, key: &str) -> Vec<String> {
+    let list = cfg.get(key).and_then(Value::as_array);
+    list.into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect()
+}
+
+/// Whether YouTube marks this item as a broadcast happening now. The title is no evidence: "ao vivo" and "live" are
+/// also the names of concert recordings.
+fn is_live(n: &Value, marks: &[String]) -> bool {
+    match n {
+        Value::Object(o) => o
+            .iter()
+            .any(|(k, v)| marks.contains(k) || is_live(v, marks)),
+        Value::Array(a) => a.iter().any(|v| is_live(v, marks)),
+        Value::String(s) => marks.contains(s),
+        _ => false,
+    }
+}
+
+fn build_item(r: &Value, spec: &Value, live_marks: &[String]) -> Option<Value> {
     if let Some(m) = spec.get("match").and_then(|v| v.as_object()) {
         for (k, v) in m {
             let expected = v.as_str().unwrap_or("");
@@ -216,6 +237,12 @@ fn build_item(r: &Value, spec: &Value) -> Option<Value> {
         .to_string();
         out[f] = Value::String(val);
     }
+    let live = is_live(r, live_marks);
+    out["live"] = Value::Bool(live);
+    if live {
+        // Some layouts have the badge text ("LIVE") where the length would be.
+        out["duration"] = Value::String(String::new());
+    }
     if let Some(rd) = resolve_path(r, spec.get("read").and_then(|v| v.as_str()).unwrap_or("")) {
         if let Some(b) = rd.as_bool() {
             out["read"] = Value::Bool(b);
@@ -228,6 +255,7 @@ fn collect(
     node: &Value,
     rends: &serde_json::Map<String, Value>,
     cont_paths: &[String],
+    live_marks: &[String],
     items: &mut Vec<Value>,
     seen: &mut HashSet<String>,
     tok: &mut String,
@@ -244,7 +272,7 @@ fn collect(
             for (key, child) in map {
                 if let Some(spec) = rends.get(key) {
                     if spec.is_object() && child.is_object() {
-                        if let Some(it) = build_item(child, spec) {
+                        if let Some(it) = build_item(child, spec, live_marks) {
                             let k = format!(
                                 "{}|{}|{}|{}",
                                 it["type"].as_str().unwrap_or(""),
@@ -259,12 +287,12 @@ fn collect(
                         }
                     }
                 }
-                collect(child, rends, cont_paths, items, seen, tok);
+                collect(child, rends, cont_paths, live_marks, items, seen, tok);
             }
         }
         Value::Array(arr) => {
             for v in arr {
-                collect(v, rends, cont_paths, items, seen, tok);
+                collect(v, rends, cont_paths, live_marks, items, seen, tok);
             }
         }
         _ => {}
@@ -536,15 +564,8 @@ pub fn fetch_feed(feed: &str, cursor: &str, query: &str) -> FeedResult {
         );
     }
 
-    let cont_paths: Vec<String> = cfg
-        .get("yt_feed_continuations")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|p| p.as_str().map(|s| s.to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
+    let cont_paths = string_list(&cfg, "yt_feed_continuations");
+    let live_marks = string_list(&cfg, "yt_live_marks");
 
     let Some(rends) = cfg.get("yt_feed_renderers").and_then(|v| v.as_object()) else {
         return feed_err(
@@ -558,7 +579,15 @@ pub fn fetch_feed(feed: &str, cursor: &str, query: &str) -> FeedResult {
     let mut items = Vec::new();
     let mut seen = HashSet::new();
     let mut tok = String::new();
-    collect(&j, rends, &cont_paths, &mut items, &mut seen, &mut tok);
+    collect(
+        &j,
+        rends,
+        &cont_paths,
+        &live_marks,
+        &mut items,
+        &mut seen,
+        &mut tok,
+    );
     if tok == c {
         tok.clear();
     }
@@ -813,4 +842,59 @@ pub fn mark_watched(video_id: &str, pos_sec: f64, dur_sec: f64) -> FeedResult {
         );
     }
     FeedResult::ok(json!({ "videoId": video_id, "pings": sent }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::embedded_rules;
+
+    fn items(page: Value) -> Vec<Value> {
+        let cfg = embedded_rules();
+        let (mut items, mut seen, mut tok) = (Vec::new(), HashSet::new(), String::new());
+        collect(
+            &page,
+            cfg["yt_feed_renderers"].as_object().unwrap(),
+            &string_list(cfg, "yt_feed_continuations"),
+            &string_list(cfg, "yt_live_marks"),
+            &mut items,
+            &mut seen,
+            &mut tok,
+        );
+        items
+    }
+
+    #[test]
+    fn live_comes_from_the_badge_and_never_from_the_title() {
+        let found = items(json!([
+            {"videoRenderer": {"videoId": "aaaaaaaaaaa", "title": {"simpleText": "lofi radio"},
+                "badges": [{"metadataBadgeRenderer": {"style": "BADGE_STYLE_TYPE_LIVE_NOW", "label": "LIVE"}}]}},
+            {"lockupViewModel": {"contentType": "LOCKUP_CONTENT_TYPE_VIDEO", "contentId": "bbbbbbbbbbb",
+                "metadata": {"lockupMetadataViewModel": {"title": {"content": "Station"}}},
+                "contentImage": {"thumbnailViewModel": {"overlays": [{"thumbnailBottomOverlayViewModel": {"badges": [
+                    {"thumbnailBadgeViewModel": {"text": "LIVE", "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE"}}
+                ]}}]}}}},
+            {"musicResponsiveListItemRenderer": {"playlistItemData": {"videoId": "ccccccccccc"},
+                "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "24h"}]}}}],
+                "badges": [{"liveBadgeRenderer": {"label": {"runs": [{"text": "STATION"}]}}}]}},
+            {"videoRenderer": {"videoId": "ddddddddddd", "title": {"simpleText": "Song (Ao Vivo) LIVE"},
+                "lengthText": {"simpleText": "3:20"}, "badges": [{"metadataBadgeRenderer": {"style": "BADGE_STYLE_TYPE_SIMPLE"}}]}}
+        ]));
+        let live: Vec<bool> = found.iter().map(|i| i["live"].as_bool().unwrap()).collect();
+        assert_eq!(live, [true, true, true, false]);
+        assert_eq!(found[1]["duration"], "", "the badge is not a length");
+        assert_eq!(found[3]["duration"], "3:20");
+    }
+
+    #[test]
+    fn without_marks_nothing_is_live() {
+        let badge = json!({"badges": [{"liveBadgeRenderer": {}}]});
+        assert!(!is_live(&badge, &string_list(&json!({}), "yt_live_marks")));
+        assert!(!is_live(&Value::Null, &["liveBadgeRenderer".into()]));
+    }
+
+    #[test]
+    fn live_search_needs_a_query() {
+        assert_eq!(fetch_feed("live_search", "", " ").error, "empty query");
+    }
 }
