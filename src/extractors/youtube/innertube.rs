@@ -35,6 +35,8 @@ pub struct Client {
     ciphered: bool,
     /// Recusa neste cliente é culpa do visitante sorteado, não do vídeo.
     pub depends_on_visitor: bool,
+    /// Only plays videos made for kids, which most clients refuse. Its refusal says nothing about the video.
+    pub kids_only: bool,
 }
 
 impl Client {
@@ -57,6 +59,7 @@ impl Client {
                     user_agent: ua(cfg, ua_key),
                     ciphered: flag("ciphered"),
                     depends_on_visitor: flag("depends_on_visitor"),
+                    kids_only: flag("kids_only"),
                 })
             })
             .collect()
@@ -219,6 +222,19 @@ mod tests {
         assert_eq!(p["context"]["client"]["visitorData"], "vis");
         assert!(p.get("playbackContext").is_none());
         assert!(Client::from_rules(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn kids_client_comes_before_two_refusals_end_the_search() {
+        let all = Client::from_rules(embedded_rules());
+        let kids = all.iter().position(|c| c.kids_only).unwrap();
+        assert!(
+            kids > 0,
+            "ordinary videos must not pay for a useless request"
+        );
+        assert!(kids < 2, "two votes end the search before reaching it");
+        assert_eq!(all.iter().filter(|c| c.kids_only).count(), 1);
+        assert!(!all[kids].id.is_empty() && !all[kids].ciphered);
     }
 
     #[test]

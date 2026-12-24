@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.0",
   "rules_update_url": "https://videourl.pages.dev/rules.json",
   "http_timeout_sec": 10,
   "max_response_bytes": 4194304,
@@ -22,6 +22,7 @@
     "cli": "curl/8.0",
     "yt_visionos": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
     "yt_android_vr": "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+    "yt_android_kids": "com.google.android.apps.youtube.kids/10.20.0 (Linux; U; Android 14) gzip",
     "yt_android": "com.google.android.youtube/21.26.364 (Linux; U; Android 14; en_US) gzip",
     "yt_ios": "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_0 like Mac OS X;)"
   },
@@ -29,6 +30,8 @@
     "yt_visionos": "1.02",
     "yt_visionos_id": "101",
     "yt_android_vr": "1.65.10",
+    "yt_android_kids": "10.20.0",
+    "yt_android_kids_id": "18",
     "yt_android": "21.26.364",
     "yt_ios": "21.26.4",
     "yt_tv_simply": "1.0",
@@ -40,6 +43,7 @@
   },
   "yt_clients": [
     {"name": "VISIONOS", "version_key": "yt_visionos", "id_key": "yt_visionos_id", "ua_key": "yt_visionos", "depends_on_visitor": true},
+    {"name": "ANDROID_KIDS", "version_key": "yt_android_kids", "id_key": "yt_android_kids_id", "ua_key": "yt_android_kids", "kids_only": true},
     {"name": "ANDROID_VR", "version_key": "yt_android_vr", "id_key": "", "ua_key": "yt_android_vr"},
     {"name": "ANDROID", "version_key": "yt_android", "id_key": "", "ua_key": "yt_android"},
     {"name": "IOS", "version_key": "yt_ios", "id_key": "", "ua_key": "yt_ios"},

@@ -83,10 +83,13 @@ enum Next {
     /// Recusa passageira ou checagem de robô: outro visitante pode passar.
     OtherVisitor,
     OtherClient,
+    /// Refusal of a client that only plays videos for kids: counts neither against the video nor the client.
+    NotForKids,
 }
 
-fn after_denial(res: &ExtractResult) -> Next {
+fn after_denial(res: &ExtractResult, kids_only: bool) -> Next {
     match res.code() {
+        _ if kids_only => Next::NotForKids,
         ErrorCode::RateLimited => Next::OtherVisitor,
         ErrorCode::LoginRequired if is_bot_check(&res.error_detail) => Next::OtherVisitor,
         ErrorCode::LiveNotSupported if res.error_detail == LIVE_NO_HLS => Next::OtherClient,
@@ -169,7 +172,10 @@ pub fn extract_youtube(raw_url: &str, cfg: &Value) -> ExtractResult {
                     true
                 }
                 Outcome::Denied(res) => {
-                    let next = after_denial(&res);
+                    let next = after_denial(&res, client.kids_only);
+                    if next == Next::NotForKids {
+                        break;
+                    }
                     votes += (next == Next::Vote) as u32;
                     if next == Next::Stop || votes >= 2 {
                         return res;
@@ -200,10 +206,14 @@ fn client_order(cfg: &Value, alt: usize) -> Vec<Client> {
         .into_iter()
         .partition(|c| client_health::is_degraded(&c.name));
     order.extend(degraded);
+    // The kids client is always the second one: further down, two refusals would end the search before it.
+    let (kids, mut order): (Vec<_>, Vec<_>) = order.into_iter().partition(|c| c.kids_only);
     if !order.is_empty() {
         let shift = alt % order.len();
         order.rotate_left(shift);
     }
+    let second = order.len().min(1);
+    order.splice(second..second, kids);
     order
 }
 
@@ -248,7 +258,21 @@ mod tests {
     use crate::config::embedded_rules;
 
     fn denial(code: ErrorCode, detail: &str) -> Next {
-        after_denial(&failure(code, detail, "t", 200, ""))
+        after_denial(&failure(code, detail, "t", 200, ""), false)
+    }
+
+    #[test]
+    fn refusal_of_the_kids_client_never_ends_the_search() {
+        for code in [
+            ErrorCode::NoMediaFound,
+            ErrorCode::HttpNotFound,
+            ErrorCode::LoginRequired,
+            ErrorCode::AgeOrGeoRestricted,
+            ErrorCode::RateLimited,
+        ] {
+            let refused = failure(code, "Este vídeo não está disponível", "t", 200, "");
+            assert_eq!(after_denial(&refused, true), Next::NotForKids);
+        }
     }
 
     #[test]
@@ -284,7 +308,16 @@ mod tests {
         let cfg = embedded_rules();
         let first = |alt| client_order(cfg, alt)[0].name.clone();
         assert_ne!(first(0), first(1));
-        assert_eq!(first(0), first(client_order(cfg, 0).len()));
+        let ordinary = Client::from_rules(cfg)
+            .iter()
+            .filter(|c| !c.kids_only)
+            .count();
+        assert_eq!(first(0), first(ordinary));
+        for alt in 0..=ordinary {
+            let order = client_order(cfg, alt);
+            assert_eq!(order.len(), ordinary + 1);
+            assert!(order[1].kids_only, "attempt {alt}");
+        }
         assert!(client_order(&Value::Null, 3).is_empty());
     }
 
