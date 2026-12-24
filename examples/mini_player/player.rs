@@ -216,7 +216,7 @@ fn find_dll(candidates: &[&str]) -> String {
     panic!("DLL not found in candidates: {:?}", candidates);
 }
 
-fn main() {
+pub fn run() {
     let args: Vec<String> = env::args().collect();
     let stress = args.iter().any(|a| a == "--stress");
     let batch = args.iter().any(|a| a == "--batch") || stress;
