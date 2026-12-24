@@ -108,17 +108,23 @@ fn failure(code: ErrorCode, detail: &str, source: &str, status: i32, title: &str
     ExtractResult::err(code, detail, "YouTube", source, status, 0, 0, title)
 }
 
-/// Confere o endereço que o player vai abrir primeiro.
-fn opens(res: &ExtractResult, cfg: &Value) -> bool {
+/// Checks the address the player will open first.
+fn verdict(res: &ExtractResult, cfg: &Value) -> Verdict {
     if res.format == "live" {
-        return true; // o manifesto já foi lido ao procurar a trilha de áudio
+        return Verdict::Playable; // the manifest was already read to find the audio track
     }
     let url = if res.url_audio.is_empty() {
         &res.url_video
     } else {
         &res.url_audio
     };
-    check(url, &res.headers, res.format == "hls", cfg) == Verdict::Playable
+    check(url, &res.headers, res.format == "hls", cfg)
+}
+
+/// Only a refusal condemns the address. Without an answer the player decides: it connects again, while asking other
+/// clients would wait for the same server several times and end in a refusal that never happened.
+fn usable(res: &ExtractResult, cfg: &Value) -> bool {
+    verdict(res, cfg) != Verdict::Refused
 }
 
 pub fn extract_youtube(raw_url: &str, cfg: &Value) -> ExtractResult {
@@ -163,12 +169,17 @@ pub fn extract_youtube(raw_url: &str, cfg: &Value) -> ExtractResult {
             let blame_visitor = match innertube::request(&client, &video_id, &vis, cfg) {
                 Outcome::Unreachable(res) => return res,
                 Outcome::Stream(res) => {
-                    if opens(&res, cfg) {
-                        client_health::record(&client.name, true);
-                        if client.depends_on_visitor {
-                            visitor::confirm(&vis);
+                    match verdict(&res, cfg) {
+                        Verdict::Playable => {
+                            client_health::record(&client.name, true);
+                            if client.depends_on_visitor {
+                                visitor::confirm(&vis);
+                            }
+                            return res;
                         }
-                        return res;
+                        // Says nothing about the client or the visitor.
+                        Verdict::NoAnswer => return res,
+                        Verdict::Refused => {}
                     }
                     last_err = failure(
                         ErrorCode::HttpForbidden,
@@ -226,7 +237,7 @@ fn with_account(
     access.used();
     for client in Client::signed(cfg) {
         if let Outcome::Stream(res) = innertube::request(&client, video_id, "", cfg) {
-            if opens(&res, cfg) {
+            if usable(&res, cfg) {
                 access.worked();
                 return Some(res);
             }
@@ -285,7 +296,7 @@ fn from_watch_page(video_id: &str, cfg: &Value) -> Option<ExtractResult> {
         return None;
     }
     res.headers.insert("User-Agent".into(), agent);
-    opens(&res, cfg).then_some(res)
+    usable(&res, cfg).then_some(res)
 }
 
 #[cfg(test)]
@@ -295,6 +306,73 @@ mod tests {
 
     fn denial(code: ErrorCode, detail: &str) -> Next {
         after_denial(&failure(code, detail, "t", 200, ""), false)
+    }
+
+    /// Rules with two clients and a local YouTube that always answers with `media`. Counts the requests.
+    fn local_youtube(media: &str) -> (Value, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let body = serde_json::json!({
+            "playabilityStatus": {"status": "OK"},
+            "videoDetails": {"title": "Song"},
+            "streamingData": {"adaptiveFormats": [
+                {"mimeType": "video/mp4; codecs=\"avc1\"", "height": 360, "url": media},
+                {"mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 128000, "url": media}
+            ]}
+        })
+        .to_string();
+        let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = format!("http://{}/player", srv.local_addr().unwrap());
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        std::thread::spawn(move || {
+            for mut c in srv.incoming().flatten() {
+                let mut reader = BufReader::new(c.try_clone().unwrap());
+                let mut size = 0;
+                for line in reader.by_ref().lines().map_while(Result::ok) {
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                        size = n.trim().parse().unwrap_or(0);
+                    }
+                }
+                let _ = reader.read_exact(&mut vec![0; size]);
+                count.fetch_add(1, Ordering::SeqCst);
+                let _ = write!(
+                    c,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        let cfg = serde_json::json!({
+            "media_check_timeout_sec": 1,
+            "api_endpoints": {"yt_innertube": api},
+            "yt_clients": [{"name": "TEST_ONE"}, {"name": "TEST_TWO"}]
+        });
+        (cfg, asked)
+    }
+
+    #[test]
+    fn media_server_without_an_answer_is_not_a_refusal() {
+        let mute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let media = format!("http://{}/a", mute.local_addr().unwrap());
+        let (cfg, asked) = local_youtube(&media);
+        let res = extract_youtube("https://youtu.be/abcdefghijk", &cfg);
+        assert!(res.ok, "{}", res.error_detail);
+        assert_eq!(res.url_audio, media);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn refused_media_still_asks_the_other_clients() {
+        let media = crate::media_check::tests::media_server("403 Forbidden");
+        let (cfg, asked) = local_youtube(&media);
+        let res = extract_youtube("https://youtu.be/abcdefghijk", &cfg);
+        assert!(!res.ok);
+        assert_eq!(res.code(), ErrorCode::HttpForbidden);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]
@@ -397,7 +475,7 @@ mod tests {
         {
             let vis = visitor::current("dQw4w9WgXcQ", cfg);
             match innertube::request(c, "dQw4w9WgXcQ", &vis, cfg) {
-                Outcome::Stream(r) => println!("{}: abre={}", c.name, opens(&r, cfg)),
+                Outcome::Stream(r) => println!("{}: abre={}", c.name, usable(&r, cfg)),
                 Outcome::Denied(r) | Outcome::Unreachable(r) => {
                     panic!("{}: {}", c.name, r.error_detail)
                 }
