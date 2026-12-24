@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The new `music_search_videos` feed searches the videos of YouTube Music, where artists keep their stations.
 
 ### Fixed
+- A YouTube song could take more than 10 seconds and then fail with "media url refused by server".
+  - Cause: a media server that did not answer the check in time was taken as a refusal. Good addresses were thrown away and every other client waited for the same server.
+  - Solution: only a real refusal condemns the address. Without an answer it is returned, as the other platforms already did, and the player connects again.
 - Live broadcasts, and sometimes songs, failed with "sign in to confirm you're not a bot" (rules 2.7.0).
   - Cause: YouTube asks some networks for a login, mostly for broadcasts. Every client of `yt_clients` is anonymous, so all of them were refused, even with an account connected through `set_cookies`.
   - Solution: after that refusal, and only then, the clients of `yt_signed_clients` ask in the name of the connected account. Without an account the answer is still `ERR_LOGIN_REQUIRED`.
