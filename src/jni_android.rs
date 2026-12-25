@@ -42,7 +42,7 @@ fn search_panic_json() -> String {
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_init(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_init(
     mut env: JNIEnv,
     _cls: JClass,
     config_dir: JString,
@@ -66,7 +66,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_init(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_extractVideoUrl(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_extractVideoUrl(
     mut env: JNIEnv,
     _cls: JClass,
     raw_url: JString,
@@ -79,7 +79,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_extrac
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_searchVideos(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_searchVideos(
     mut env: JNIEnv,
     _cls: JClass,
     platform: JString,
@@ -97,7 +97,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_search
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_setCookies(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_setCookies(
     mut env: JNIEnv,
     _cls: JClass,
     platform: JString,
@@ -118,7 +118,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_setCoo
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_clearCookies(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_clearCookies(
     mut env: JNIEnv,
     _cls: JClass,
     platform: JString,
@@ -136,7 +136,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_clearC
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_getCookies(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_getCookies(
     mut env: JNIEnv,
     _cls: JClass,
     platform: JString,
@@ -150,7 +150,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_getCoo
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytSessionStatus(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_ytSessionStatus(
     mut env: JNIEnv,
     _cls: JClass,
 ) -> jstring {
@@ -159,7 +159,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytSess
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytFeed(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_ytFeed(
     mut env: JNIEnv,
     _cls: JClass,
     feed: JString,
@@ -174,7 +174,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytFeed
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytFeedQuery(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_ytFeedQuery(
     mut env: JNIEnv,
     _cls: JClass,
     feed: JString,
@@ -191,7 +191,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytFeed
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytMarkWatched(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_ytMarkWatched(
     mut env: JNIEnv,
     _cls: JClass,
     video_id: JString,
@@ -206,7 +206,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytMark
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytCreatePlaylist(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_ytCreatePlaylist(
     mut env: JNIEnv,
     _cls: JClass,
     title: JString,
@@ -223,7 +223,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytCrea
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytPlaylistAdd(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_ytPlaylistAdd(
     mut env: JNIEnv,
     _cls: JClass,
     playlist_id: JString,
@@ -238,7 +238,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytPlay
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytVideoInfo(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_ytVideoInfo(
     mut env: JNIEnv,
     _cls: JClass,
     video_id: JString,
@@ -251,7 +251,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytVide
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytLike(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_ytLike(
     mut env: JNIEnv,
     _cls: JClass,
     video_id: JString,
@@ -266,7 +266,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_ytLike
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_shutdown(
+pub extern "system" fn Java_com_kodomusic_app_nativebridge_NativeBridge_shutdown(
     _env: JNIEnv,
     _cls: JClass,
 ) {
