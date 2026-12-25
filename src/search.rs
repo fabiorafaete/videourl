@@ -328,7 +328,7 @@ fn search_tiktok(q: &str, limit: usize, cursor: &str, cfg: &Value) -> SearchResu
 
     let next_off = off
         .parse::<usize>()
-        .map(|n| (n + limit).to_string())
+        .map(|n| n.saturating_add(limit).to_string())
         .unwrap_or_else(|_| (1 + limit).to_string());
     SearchResult {
         ok: true,
@@ -401,7 +401,7 @@ fn search_dailymotion(q: &str, limit: usize, cursor: &str, cfg: &Value) -> Searc
             }
             let next_pg = if has_more {
                 page.parse::<usize>()
-                    .map(|p| (p + 1).to_string())
+                    .map(|p| p.saturating_add(1).to_string())
                     .unwrap_or_else(|_| "2".to_string())
             } else {
                 String::new()
@@ -515,7 +515,7 @@ fn feed_data_to_search_result(
             let channel = o.get("channel").and_then(|v| v.as_str()).unwrap_or("");
             let (artist, album) = split_music_subtitle(channel, &mut duration);
             let thumbnail = o
-                .get("thumb")
+                .get("thumbnail")
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
@@ -643,7 +643,7 @@ mod tests {
                     "url": "https://music.youtube.com/watch?v=a5uQMwRMHcs",
                     "channel": "Daft Punk • Random Access Memories • 5:37",
                     "duration": "",
-                    "thumb": "https://lh3.googleusercontent.com/cover.jpg"
+                    "thumbnail": "https://lh3.googleusercontent.com/cover.jpg"
                 }
             ]
         }));

@@ -2,7 +2,9 @@
 
 use once_cell::sync::Lazy;
 use serde_json::Value;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::cipher::Cipher;
 use crate::config::{ep, get_config_dir, now_epoch_f64, ua, write_atomic};
@@ -12,6 +14,8 @@ use crate::http_client::http_request;
 const MAX_SCRIPT_BYTES: usize = 8 * 1024 * 1024;
 /// Por quanto tempo o endereço do player atual vale sem nova consulta.
 const CURRENT_TTL_SEC: f64 = 6.0 * 3600.0;
+
+const OLD_PLAYER_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
 #[derive(Default)]
 struct Cache {
@@ -96,7 +100,31 @@ fn read_disk_cache(player_id: &str) -> Option<Cipher> {
 
 fn save_disk_cache(player_id: &str, cipher: &Cipher) {
     if let Some(json) = cipher.to_cached_json() {
-        write_atomic(&cache_path(player_id), &json);
+        let path = cache_path(player_id);
+        write_atomic(&path, &json);
+        remove_old_players(&path, OLD_PLAYER_AGE);
+    }
+}
+
+/// YouTube changes players every few days and each file has megabytes: without this the
+/// directory would grow forever. Only touches `player_<8 hex digits>.json`.
+fn remove_old_players(keep: &Path, max_age: Duration) {
+    let Some(entries) = keep.parent().and_then(|d| std::fs::read_dir(d).ok()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let is_player = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("player_")?.strip_suffix(".json"))
+            .is_some_and(|id| id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+        let is_old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= max_age));
+        if is_player && is_old && entry.path() != keep {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -131,6 +159,29 @@ pub fn by_url(url: &str, cfg: &Value) -> Option<Arc<Cipher>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_players_leave_the_disk_and_other_files_stay() {
+        let dir = std::env::temp_dir().join(format!("videourl-players-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let all = [
+            "player_aaaaaaaa.json",
+            "player_bbbbbbbb.json",
+            "player_notes.json",
+            "rules.json",
+        ];
+        for f in all {
+            std::fs::write(dir.join(f), "{}").unwrap();
+        }
+        let keep = dir.join(all[0]);
+        remove_old_players(&keep, Duration::from_secs(3600));
+        assert!(all.iter().all(|f| dir.join(f).exists()), "none is old yet");
+        std::thread::sleep(Duration::from_millis(20));
+        remove_old_players(&keep, Duration::ZERO);
+        let left: Vec<bool> = all.iter().map(|f| dir.join(f).exists()).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(left, [true, false, true, true]);
+    }
 
     #[test]
     fn acha_a_versao_do_player() {

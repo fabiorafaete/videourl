@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The new `music_search_videos` feed searches the videos of YouTube Music, where artists keep their stations.
 
 ### Fixed
+- Android: a panic in any JNI function aborted the app. It now returns the usual error JSON, or -1.
+- Comments, new playlists and playlist additions could be sent twice when the answer was lost. They are now sent once.
+- `ERR_RATE_LIMITED` and `retryAfterSec` were lost in feeds, which reported HTTP 429 as `ERR_PARSE_FAILED`.
+- `set_max_height` and `set_locale` had no effect on videos already in the cache.
+- YouTube Music search results had no `thumbnail`.
+- After changing the config directory, a leftover ETag could keep the embedded rules from ever being updated.
+- Concurrent writes of the same cache file could publish mixed content.
+- Old `player_*.json` files are removed from the config directory after 7 days.
+- A response body that stalls is reported as `ERR_NETWORK_TIMEOUT` and no longer requested twice.
+- The signed `WEB` client sent different versions in the header and in the body.
 - A YouTube song could take more than 10 seconds and then fail with "media url refused by server".
   - Cause: a media server that did not answer the check in time was taken as a refusal. Good addresses were thrown away and every other client waited for the same server.
   - Solution: only a real refusal condemns the address. Without an answer it is returned, as the other platforms already did, and the player connects again.
