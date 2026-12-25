@@ -244,6 +244,26 @@ fn best_audio<'a>(it: impl Iterator<Item = &'a Value>) -> Option<&'a Value> {
     best.map(|(_, f)| f)
 }
 
+/// Below this Opus is one of the versions for slow connections (itags 249 and 250).
+const HIGH_OPUS_BITRATE: i64 = 96_000;
+
+/// Opus of high bitrate of the same track as the chosen `audio`, which is of another kind.
+fn high_opus<'a>(it: impl Iterator<Item = &'a Value>, audio: &Value) -> Option<&'a Value> {
+    let track = |f: &Value| f.pointer("/audioTrack/id").cloned();
+    let bitrate = |f: &Value| f.get("bitrate").and_then(Value::as_i64).unwrap_or(0);
+    let is_opus = |f: &Value| {
+        let mime = text(f, "mimeType");
+        mime.starts_with("audio/") && mime.contains("opus")
+    };
+    if is_opus(audio) {
+        return None;
+    }
+    it.filter(|f| is_opus(f) && bitrate(f) >= HIGH_OPUS_BITRATE)
+        .filter(|f| track(f) == track(audio))
+        .filter(|f| !f.get("isDrc").and_then(Value::as_bool).unwrap_or(false))
+        .max_by_key(|f| bitrate(f))
+}
+
 /// Volume of the chosen format above the reference of YouTube, or the one of the whole video.
 fn loudness_db(format: &Value, response: &Value) -> f64 {
     format
@@ -320,10 +340,15 @@ pub fn parse(raw_body: &str, source: &str, resolve: &Resolver) -> Option<Extract
             let (Some(v), Some(a)) = (video, audio) else {
                 continue;
             };
-            if let [v, a] = resolve(&[v, a]).as_slice() {
+            let high = high_opus(adaptive(), a);
+            let wanted: Vec<&Value> = [v, a].into_iter().chain(high).collect();
+            if let [v, a, rest @ ..] = resolve(&wanted).as_slice() {
                 if !v.is_empty() && !a.is_empty() && !is_sabr_url(v) && !is_sabr_url(a) {
                     let mut res = found(v.clone(), a.clone(), format, duration);
                     res.loudness_db = loudness_db(audio?, &j);
+                    if let Some(url) = rest.first().filter(|u| !is_sabr_url(u)) {
+                        res.url_audio_high = url.clone();
+                    }
                     return Some(res);
                 }
             }
@@ -498,6 +523,32 @@ mod tests {
         let original = json!({"itag": 2, "mimeType": "audio/mp4", "bitrate": 130_000});
         assert_eq!(chosen_audio(&[drc.clone(), original]), 2);
         assert_eq!(chosen_audio(&[drc]), 1);
+    }
+
+    #[test]
+    fn gives_high_opus_beside_the_usual_sound() {
+        let opus = |url: &str, bitrate: i64, extra: &str| {
+            format!(
+                r#"{{"mimeType":"audio/webm; codecs=\"opus\"","bitrate":{bitrate},"url":"{url}"{extra}}}"#
+            )
+        };
+        let high = |formats: &str| {
+            let r = parse(&format!(r#""adaptiveFormats":[{VID},{AUD},{formats}]"#));
+            assert_eq!(r.url_audio, "https://m/aud");
+            r.url_audio_high
+        };
+        let good = opus("https://m/251", 150_000, "");
+        let low = opus("https://m/249", 60_000, "");
+        assert_eq!(high(&format!("{low},{good}")), "https://m/251");
+        assert_eq!(high(&low), "");
+        assert_eq!(high(&opus("https://m/v?sabr=1", 150_000, "")), "");
+        assert_eq!(high(&opus("https://m/x", 150_000, r#","isDrc":true"#)), "");
+        let other = r#","audioTrack":{"id":"en.3"}"#;
+        assert_eq!(high(&opus("https://m/dub", 150_000, other)), "");
+        // Opus is already the chosen one when there is no other.
+        let only = parse(&format!(r#""adaptiveFormats":[{VID},{good}]"#));
+        assert_eq!(only.url_audio, "https://m/251");
+        assert_eq!(only.url_audio_high, "");
     }
 
     #[test]

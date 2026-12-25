@@ -126,6 +126,9 @@ pub struct ExtractResult {
     pub ok: bool,
     pub url_video: String,
     pub url_audio: String,
+    /// The same sound in Opus of high bitrate, clearer than `url_audio`; empty when there is none. Only `url_audio` was
+    /// checked, so a player must go back to it if this one is refused.
+    pub url_audio_high: String,
     pub is_muxed: bool,
     pub headers: HashMap<String, String>,
     pub fallback_urls: Vec<String>,
@@ -169,6 +172,7 @@ impl ExtractResult {
             ok: true,
             url_video,
             url_audio,
+            url_audio_high: String::new(),
             is_muxed,
             headers,
             fallback_urls: fallbacks,
@@ -204,6 +208,7 @@ impl ExtractResult {
             ok: false,
             url_video: String::new(),
             url_audio: String::new(),
+            url_audio_high: String::new(),
             is_muxed: false,
             headers: HashMap::new(),
             fallback_urls: Vec::new(),
