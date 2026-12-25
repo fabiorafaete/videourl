@@ -11,6 +11,11 @@ pub struct SearchItem {
     pub title: String,
     pub url: String,
     pub duration: String,
+    pub artist: String,
+    pub album: String,
+    pub kind: String,
+    pub thumbnail: String,
+    pub is_official: bool,
     pub url_video: String,
     pub url_audio: String,
     pub is_muxed: bool,
@@ -51,6 +56,11 @@ impl SearchResult {
                     "title": it.title,
                     "url": it.url,
                     "duration": it.duration,
+                    "artist": it.artist,
+                    "album": it.album,
+                    "kind": it.kind,
+                    "thumbnail": it.thumbnail,
+                    "isOfficial": it.is_official,
                     "urlVideo": it.url_video,
                     "urlAudio": it.url_audio,
                     "isMuxed": it.is_muxed,
@@ -116,6 +126,25 @@ fn collect_yt_search(node: &Value, items: &mut Vec<SearchItem>, next_tok: &mut S
                     .and_then(|l| l.get("simpleText"))
                     .and_then(|s| s.as_str())
                     .unwrap_or("");
+                let artist = vr
+                    .get("ownerText")
+                    .or_else(|| vr.get("shortBylineText"))
+                    .and_then(|t| t.get("runs"))
+                    .and_then(|r| r.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|x| x.get("text"))
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let thumbnail = vr
+                    .get("thumbnail")
+                    .and_then(|t| t.get("thumbnails"))
+                    .and_then(|a| a.as_array())
+                    .and_then(|a| a.last())
+                    .and_then(|x| x.get("url"))
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 if vid.len() == 11 && !title.is_empty() && !dur.is_empty() {
                     let url = format!("https://www.youtube.com/watch?v={}", vid);
                     if !items.iter().any(|it| it.url == url) {
@@ -123,6 +152,9 @@ fn collect_yt_search(node: &Value, items: &mut Vec<SearchItem>, next_tok: &mut S
                             title,
                             url,
                             duration: dur.to_string(),
+                            artist,
+                            kind: "video".to_string(),
+                            thumbnail,
                             ..Default::default()
                         });
                     }
@@ -157,12 +189,20 @@ fn search_youtube(q: &str, limit: usize, cursor: &str, cfg: &Value) -> SearchRes
     ];
     let desk_ua = ua(cfg, "desktop");
 
+    let web_ver = cfg
+        .get("yt_web_clients")
+        .and_then(|c| c.get("web"))
+        .and_then(|w| w.get("version"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("2.20251212.01.00");
+
     for _ in 0..3 {
         let mut payload = json!({
             "context": {
                 "client": {
                     "clientName": "WEB",
-                    "clientVersion": "2.20250101.00.00",
+                    "clientVersion": web_ver,
                     "hl": hl,
                     "gl": gl
                 }
@@ -381,6 +421,110 @@ fn search_dailymotion(q: &str, limit: usize, cursor: &str, cfg: &Value) -> Searc
     }
 }
 
+fn looks_like_duration(s: &str) -> bool {
+    let parts: Vec<&str> = s.split(':').collect();
+    (2..=3).contains(&parts.len()) && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn split_music_subtitle(channel: &str, duration: &mut String) -> (String, String) {
+    let mut artist = String::new();
+    let mut album = String::new();
+    for raw in channel.split("•") {
+        let part = raw.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if duration.is_empty() && looks_like_duration(part) {
+            *duration = part.to_string();
+            continue;
+        }
+        if matches!(part, "Song" | "Música" | "Video" | "Vídeo" | "Album" | "Álbum" | "Artist" | "Artista" | "Playlist") {
+            continue;
+        }
+        if artist.is_empty() {
+            artist = part.to_string();
+        } else if album.is_empty() && !part.ends_with("views") && !part.ends_with("visualizações") && !part.ends_with("plays") {
+            album = part.to_string();
+        }
+    }
+    (artist, album)
+}
+
+fn feed_data_to_search_result(
+    plat_name: &str,
+    q: &str,
+    limit: usize,
+    feed_kind: &str,
+    res: crate::feeds::FeedResult,
+) -> SearchResult {
+    if !res.ok {
+        return SearchResult::err(plat_name, q, res.code, res.error);
+    }
+    let data = &res.data;
+    let has_more = data.get("hasMore").and_then(|v| v.as_bool()).unwrap_or(false);
+    let next_cursor = data
+        .get("nextCursor")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut items = Vec::new();
+    if let Some(arr) = data.get("items").and_then(|v| v.as_array()) {
+        for o in arr {
+            let title = o.get("title").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let url = o
+                .get("url")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .or_else(|| o.get("browseUrl").and_then(|v| v.as_str()))
+                .unwrap_or("")
+                .to_string();
+            if title.is_empty() || url.is_empty() {
+                continue;
+            }
+            let mut duration = o.get("duration").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let channel = o.get("channel").and_then(|v| v.as_str()).unwrap_or("");
+            let (artist, album) = split_music_subtitle(channel, &mut duration);
+            let thumbnail = o.get("thumb").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            items.push(SearchItem {
+                title,
+                url,
+                duration,
+                artist,
+                album,
+                kind: feed_kind.to_string(),
+                thumbnail,
+                is_official: true,
+                ..Default::default()
+            });
+            if items.len() >= limit {
+                break;
+            }
+        }
+    }
+    SearchResult {
+        ok: true,
+        platform: plat_name.to_string(),
+        query: q.to_string(),
+        has_more,
+        next_cursor,
+        items,
+        error_code: ErrorCode::Ok,
+        error_detail: String::new(),
+    }
+}
+
+fn search_youtube_music(
+    plat_name: &str,
+    feed_name: &str,
+    feed_kind: &str,
+    q: &str,
+    limit: usize,
+    cursor: &str,
+) -> SearchResult {
+    let res = crate::feeds::fetch_feed(feed_name, cursor, q);
+    feed_data_to_search_result(plat_name, q, limit, feed_kind, res)
+}
+
 pub fn dispatch_search(
     plat: &str,
     query: &str,
@@ -401,6 +545,15 @@ pub fn dispatch_search(
     let cfg = get_rules();
     let mut res = match p.as_str() {
         "youtube" | "yt" => search_youtube(q, lim, cursor, &cfg),
+        "youtube_music" | "ytmusic" | "ytm" | "ytm_songs" => {
+            search_youtube_music(&p, "music_search", "song", q, lim, cursor)
+        }
+        "ytm_videos" => search_youtube_music(&p, "music_search_videos", "video", q, lim, cursor),
+        "ytm_playlists" => {
+            search_youtube_music(&p, "music_search_playlists", "playlist", q, lim, cursor)
+        }
+        "ytm_albums" => search_youtube_music(&p, "music_search_albums", "album", q, lim, cursor),
+        "ytm_artists" => search_youtube_music(&p, "music_search_artists", "artist", q, lim, cursor),
         "tiktok" | "tt" => search_tiktok(q, lim, cursor, &cfg),
         "dailymotion" | "dm" => search_dailymotion(q, lim, cursor, &cfg),
         _ => SearchResult::err(
@@ -422,4 +575,78 @@ pub fn dispatch_search(
         }
     }
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_music_subtitle_into_artist_album_and_duration() {
+        let mut dur = String::new();
+        let (artist, album) = split_music_subtitle("Daft Punk • Discovery • 5:20", &mut dur);
+        assert_eq!(artist, "Daft Punk");
+        assert_eq!(album, "Discovery");
+        assert_eq!(dur, "5:20");
+
+        let mut existing = "4:01".to_string();
+        let (a2, al2) = split_music_subtitle("Song • Legião Urbana • As Quatro Estações", &mut existing);
+        assert_eq!(a2, "Legião Urbana");
+        assert_eq!(al2, "As Quatro Estações");
+        assert_eq!(existing, "4:01");
+    }
+
+    #[test]
+    fn maps_youtube_music_feed_to_search_result_with_official_fields() {
+        let feed = crate::feeds::FeedResult::ok(json!({
+            "feed": "music_search",
+            "hasMore": true,
+            "nextCursor": "NEXT_CUR",
+            "items": [
+                {
+                    "title": "Instant Crush",
+                    "url": "https://music.youtube.com/watch?v=a5uQMwRMHcs",
+                    "channel": "Daft Punk • Random Access Memories • 5:37",
+                    "duration": "",
+                    "thumb": "https://lh3.googleusercontent.com/cover.jpg"
+                }
+            ]
+        }));
+        let res = feed_data_to_search_result("youtube_music", "instant crush", 10, "song", feed);
+        assert!(res.ok);
+        assert!(res.has_more);
+        assert_eq!(res.next_cursor, "NEXT_CUR");
+        assert_eq!(res.items.len(), 1);
+        assert_eq!(res.items[0].artist, "Daft Punk");
+        assert_eq!(res.items[0].album, "Random Access Memories");
+        assert_eq!(res.items[0].duration, "5:37");
+        assert_eq!(res.items[0].kind, "song");
+        assert!(res.items[0].is_official);
+
+        let parsed: Value = serde_json::from_str(&res.to_json()).unwrap();
+        assert_eq!(parsed["items"][0]["isOfficial"], true);
+        assert_eq!(parsed["items"][0]["artist"], "Daft Punk");
+    }
+
+    #[test]
+    fn collect_yt_search_extracts_artist_and_thumbnail() {
+        let sample = json!({
+            "contents": {
+                "videoRenderer": {
+                    "videoId": "dQw4w9WgXcQ",
+                    "title": { "runs": [{"text": "Never Gonna Give You Up"}] },
+                    "lengthText": { "simpleText": "3:33" },
+                    "ownerText": { "runs": [{"text": "Rick Astley"}] },
+                    "thumbnail": { "thumbnails": [{"url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"}] }
+                }
+            }
+        });
+        let mut items = Vec::new();
+        let mut next = String::new();
+        collect_yt_search(&sample, &mut items, &mut next);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].artist, "Rick Astley");
+        assert_eq!(items[0].kind, "video");
+        assert!(!items[0].thumbnail.is_empty());
+    }
 }
