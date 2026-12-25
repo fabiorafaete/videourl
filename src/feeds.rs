@@ -162,18 +162,44 @@ fn string_list(cfg: &Value, key: &str) -> Vec<String> {
 
 /// Whether YouTube marks this item as a broadcast happening now. The title is no evidence: "ao vivo" and "live" are
 /// also the names of concert recordings.
+///
+/// A mark is a key or a text found anywhere in the item, or `path=text` when the text alone says too little.
 fn is_live(n: &Value, marks: &[String]) -> bool {
     match n {
-        Value::Object(o) => o
-            .iter()
-            .any(|(k, v)| marks.contains(k) || is_live(v, marks)),
+        Value::Object(o) => {
+            marks
+                .iter()
+                .filter_map(|m| m.split_once('='))
+                .any(|(path, text)| resolve_path(n, path).and_then(Value::as_str) == Some(text))
+                || o.iter()
+                    .any(|(k, v)| marks.contains(k) || is_live(v, marks))
+        }
         Value::Array(a) => a.iter().any(|v| is_live(v, marks)),
         Value::String(s) => marks.contains(s),
         _ => false,
     }
 }
 
-fn build_item(r: &Value, spec: &Value, live_marks: &[String]) -> Option<Value> {
+/// What tells a broadcast that is on from one that people are still waiting for.
+struct LiveMarks {
+    live: Vec<String>,
+    upcoming: Vec<String>,
+}
+
+impl LiveMarks {
+    fn from_rules(cfg: &Value) -> Self {
+        Self {
+            live: string_list(cfg, "yt_live_marks"),
+            upcoming: string_list(cfg, "yt_upcoming_marks"),
+        }
+    }
+
+    fn on_now(&self, item: &Value) -> bool {
+        is_live(item, &self.live) && !is_live(item, &self.upcoming)
+    }
+}
+
+fn build_item(r: &Value, spec: &Value, live_marks: &LiveMarks) -> Option<Value> {
     if let Some(m) = spec.get("match").and_then(|v| v.as_object()) {
         for (k, v) in m {
             let expected = v.as_str().unwrap_or("");
@@ -237,7 +263,7 @@ fn build_item(r: &Value, spec: &Value, live_marks: &[String]) -> Option<Value> {
         .to_string();
         out[f] = Value::String(val);
     }
-    let live = is_live(r, live_marks);
+    let live = live_marks.on_now(r);
     out["live"] = Value::Bool(live);
     if live {
         // Some layouts have the badge text ("LIVE") where the length would be.
@@ -255,7 +281,7 @@ fn collect(
     node: &Value,
     rends: &serde_json::Map<String, Value>,
     cont_paths: &[String],
-    live_marks: &[String],
+    live_marks: &LiveMarks,
     items: &mut Vec<Value>,
     seen: &mut HashSet<String>,
     tok: &mut String,
@@ -581,7 +607,7 @@ pub fn fetch_feed(feed: &str, cursor: &str, query: &str) -> FeedResult {
     }
 
     let cont_paths = string_list(&cfg, "yt_feed_continuations");
-    let live_marks = string_list(&cfg, "yt_live_marks");
+    let live_marks = LiveMarks::from_rules(&cfg);
 
     let Some(rends) = cfg.get("yt_feed_renderers").and_then(|v| v.as_object()) else {
         return feed_err(
@@ -875,7 +901,7 @@ mod tests {
             &page,
             cfg["yt_feed_renderers"].as_object().unwrap(),
             &string_list(cfg, "yt_feed_continuations"),
-            &string_list(cfg, "yt_live_marks"),
+            &LiveMarks::from_rules(cfg),
             &mut items,
             &mut seen,
             &mut tok,
@@ -916,6 +942,25 @@ mod tests {
         assert_eq!(live, [true, true, true, false]);
         assert_eq!(found[1]["duration"], "", "the badge is not a length");
         assert_eq!(found[3]["duration"], "3:20");
+    }
+
+    #[test]
+    fn live_page_tells_what_is_on_from_what_is_awaited() {
+        let video = |id: &str, style: &str| {
+            json!({"videoId": id.repeat(11), "title": {"simpleText": "LIVE"}, "lengthText": {"simpleText": "LIVE"},
+                "thumbnailOverlays": [{"thumbnailOverlayTimeStatusRenderer": {"text": {"simpleText": "LIVE"}, "style": style}}]})
+        };
+        let mut awaited = video("c", "LIVE");
+        awaited["upcomingEventData"] = json!({"startTime": "1798227701"});
+        let found = items(json!([
+            {"videoRenderer": video("a", "LIVE")},
+            {"videoRenderer": video("b", "DEFAULT")},
+            {"videoRenderer": awaited},
+            {"videoRenderer": video("d", "UPCOMING")}
+        ]));
+        let live: Vec<bool> = found.iter().map(|i| i["live"].as_bool().unwrap()).collect();
+        assert_eq!(live, [true, false, false, false]);
+        assert_eq!(found[0]["duration"], "");
     }
 
     #[test]
