@@ -120,6 +120,25 @@ impl ErrorCode {
     }
 }
 
+/// One file of a video, with sound or picture only. The ranges say where a DASH player finds its header and its index.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stream {
+    pub itag: i64,
+    /// "video/mp4", "audio/mp4" or "audio/webm".
+    pub mime: String,
+    pub codecs: String,
+    pub bitrate: i64,
+    /// Zero for sound.
+    pub width: i64,
+    pub height: i64,
+    pub fps: i64,
+    /// "0-741"
+    pub init: String,
+    pub index: String,
+    pub url: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtractResult {
@@ -147,6 +166,10 @@ pub struct ExtractResult {
     pub retryable: bool,
     pub retry_after_sec: i32,
     pub rules_updated: bool,
+    /// Every resolution in H.264 and the chosen sounds. Too long for the callers with a fixed buffer: only
+    /// [`ExtractResult::to_json_with_streams`] writes it.
+    #[serde(skip)]
+    pub streams: Vec<Stream>,
 }
 
 impl Default for ExtractResult {
@@ -190,6 +213,7 @@ impl ExtractResult {
             retryable: false,
             retry_after_sec: 0,
             rules_updated: false,
+            streams: Vec::new(),
         }
     }
 
@@ -226,11 +250,21 @@ impl ExtractResult {
             retryable: code.is_retryable(),
             retry_after_sec,
             rules_updated: false,
+            streams: Vec::new(),
         }
     }
 
     pub fn code(&self) -> ErrorCode {
         ErrorCode::from_i32(self.error_code).unwrap_or(ErrorCode::Internal)
+    }
+
+    /// The usual answer and the field `streams`.
+    pub fn to_json_with_streams(&self) -> String {
+        let Ok(serde_json::Value::Object(mut all)) = serde_json::to_value(self) else {
+            return self.to_json();
+        };
+        all.insert("streams".into(), serde_json::json!(self.streams));
+        serde_json::Value::Object(all).to_string()
     }
 
     pub fn to_json(&self) -> String {

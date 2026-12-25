@@ -233,7 +233,7 @@ pub extern "C" fn extract_video_url(
     })
 }
 
-/// Same as [`extract_video_url`], without a caller buffer.
+/// Same as [`extract_video_url`], without a caller buffer, and with `streams`: every resolution of a YouTube video.
 ///
 /// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
@@ -246,7 +246,7 @@ pub extern "C" fn extract_video_url_alloc(raw_url: *const c_char) -> *mut c_char
                     .to_json(),
             );
         };
-        to_c_alloc(&extract_video_with_rules(u).to_json())
+        to_c_alloc(&extract_video_with_rules(u).to_json_with_streams())
     }))
     .unwrap_or_else(|_| {
         to_c_alloc(

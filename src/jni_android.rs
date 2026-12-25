@@ -73,7 +73,7 @@ pub extern "system" fn Java_com_youtubelite_app_nativebridge_NativeBridge_extrac
 ) -> jstring {
     let out = guarded(extract_panic_json, || {
         let u = get_str(&mut env, raw_url);
-        extract_video_with_rules(&u).to_json()
+        extract_video_with_rules(&u).to_json_with_streams()
     });
     to_jstr(&mut env, &out)
 }

@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 use crate::locale::get_lang_country;
-use crate::types::{get_max_height, score_resolution, ErrorCode, ExtractResult};
+use crate::types::{get_max_height, score_resolution, ErrorCode, ExtractResult, Stream};
 
 pub const LIVE_NO_HLS: &str = "live stream without HLS manifest for this client";
 
@@ -264,6 +264,38 @@ fn high_opus<'a>(it: impl Iterator<Item = &'a Value>, audio: &Value) -> Option<&
         .max_by_key(|f| bitrate(f))
 }
 
+/// `None` when the player could not find its way inside the file.
+fn stream(f: &Value, url: &str) -> Option<Stream> {
+    let number = |k: &str| f.get(k).and_then(Value::as_i64).unwrap_or(0);
+    let range = |k: &str| {
+        let r = f.get(k)?;
+        let (start, end) = (text(r, "start"), text(r, "end"));
+        (!start.is_empty() && !end.is_empty()).then(|| format!("{start}-{end}"))
+    };
+    let (mime, codecs) = text(f, "mimeType").split_once(';')?;
+    if url.is_empty() || is_sabr_url(url) {
+        return None;
+    }
+    Some(Stream {
+        itag: number("itag"),
+        mime: mime.to_string(),
+        codecs: codecs.split('"').nth(1)?.to_string(),
+        bitrate: number("bitrate"),
+        width: number("width"),
+        height: number("height"),
+        fps: number("fps"),
+        init: range("initRange")?,
+        index: range("indexRange")?,
+        url: url.to_string(),
+    })
+}
+
+/// H.264 opens in the hardware of any phone or TV, which heats less than decoding by software.
+fn is_h264(f: &Value) -> bool {
+    let mime = text(f, "mimeType");
+    mime.starts_with("video/mp4") && mime.contains("avc1")
+}
+
 /// Volume of the chosen format above the reference of YouTube, or the one of the whole video.
 fn loudness_db(format: &Value, response: &Value) -> f64 {
     format
@@ -341,13 +373,21 @@ pub fn parse(raw_body: &str, source: &str, resolve: &Resolver) -> Option<Extract
                 continue;
             };
             let high = high_opus(adaptive(), a);
-            let wanted: Vec<&Value> = [v, a].into_iter().chain(high).collect();
-            if let [v, a, rest @ ..] = resolve(&wanted).as_slice() {
+            let mut wanted: Vec<&Value> = [v, a].into_iter().chain(high).collect();
+            wanted.extend(adaptive().filter(|f| is_h264(f)));
+            let urls = resolve(&wanted);
+            if let [v, a, rest @ ..] = urls.as_slice() {
                 if !v.is_empty() && !a.is_empty() && !is_sabr_url(v) && !is_sabr_url(a) {
                     let mut res = found(v.clone(), a.clone(), format, duration);
                     res.loudness_db = loudness_db(audio?, &j);
-                    if let Some(url) = rest.first().filter(|u| !is_sabr_url(u)) {
+                    if let Some(url) = rest.first().filter(|u| high.is_some() && !is_sabr_url(u)) {
                         res.url_audio_high = url.clone();
+                    }
+                    // The first one is the chosen picture, which is again among the resolutions.
+                    let files = wanted.iter().zip(&urls).skip(1);
+                    res.streams = files.filter_map(|(f, url)| stream(f, url)).collect();
+                    if !res.streams.iter().any(|s| s.height > 0) {
+                        res.streams.clear();
                     }
                     return Some(res);
                 }
@@ -643,5 +683,40 @@ mod tests {
                 .collect()
         };
         assert!(super::parse(&body, "t", &all_sabr).is_none());
+    }
+
+    #[test]
+    fn every_resolution_comes_with_its_place_in_the_file() {
+        let file = |itag: i64, kind: &str, extra: &str| {
+            format!(
+                r#"{{"itag":{itag},"mimeType":"{kind}","bitrate":130000,"url":"https://m/{itag}"{extra},
+                "initRange":{{"start":"0","end":"741"}},"indexRange":{{"start":"742","end":"1229"}}}}"#
+            )
+        };
+        let avc = r#"video/mp4; codecs=\"avc1.640028\""#;
+        let list = [
+            file(137, avc, r#","width":1920,"height":1080,"fps":25"#),
+            file(136, avc, r#","width":1280,"height":720,"fps":25"#),
+            file(248, r#"video/webm; codecs=\"vp9\""#, r#","height":1080"#),
+            file(140, r#"audio/mp4; codecs=\"mp4a.40.2\""#, ""),
+            file(251, r#"audio/webm; codecs=\"opus\""#, ""),
+            // Without the ranges the player could not open it.
+            format!(r#"{{"itag":160,"mimeType":"{avc}","height":144,"url":"https://m/160"}}"#),
+        ];
+        let res = parse(&format!(r#""adaptiveFormats":[{}]"#, list.join(",")));
+        let itags: Vec<i64> = res.streams.iter().map(|s| s.itag).collect();
+        assert_eq!(itags, [140, 251, 137, 136]);
+        let hd = &res.streams[2];
+        assert_eq!((hd.width, hd.height, hd.fps), (1920, 1080, 25));
+        assert_eq!((&*hd.mime, &*hd.codecs), ("video/mp4", "avc1.640028"));
+        assert_eq!((&*hd.init, &*hd.index), ("0-741", "742-1229"));
+        assert_eq!(hd.url, "https://m/137");
+        assert!(
+            !res.to_json().contains("streams"),
+            "fixed buffers of other apps"
+        );
+        let long: Value = serde_json::from_str(&res.to_json_with_streams()).unwrap();
+        assert_eq!(long["streams"][3]["height"], 720);
+        assert_eq!(long["urlAudio"], "https://m/140");
     }
 }

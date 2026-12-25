@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Community documentation (`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `AGENTS.md`) and GitHub Actions CI.
 - `urlAudioHigh` in the extraction result of YouTube: the same sound in Opus of high bitrate, with clearer treble than the
   AAC of `urlAudio`. Empty when there is none.
+- `streams` in the answer of `extract_video_url_alloc` and of the Android function: every H.264 resolution of a YouTube video
+  and its sounds, with the ranges that a DASH player needs. `extract_video_url`, with the buffer of the caller, does not have it.
 - `loudnessDb` in the extraction result of YouTube: how many dB the sound is above the reference volume. A player can turn
   loud songs down by it, as YouTube does. 0 when unknown.
 - Live broadcasts in the feeds (rules 2.6.0).
