@@ -299,6 +299,19 @@ fn collect(
     }
 }
 
+/// HTTP 429 comes with `ok = true`: without this it would end as a parse failure, and the host app
+/// would lose `retryable` and `retryAfterSec`.
+fn rate_limited(r: &HttpResp) -> Option<FeedResult> {
+    (r.status == 429).then(|| {
+        feed_err(
+            ErrorCode::RateLimited,
+            "HTTP 429 rate limited",
+            429,
+            r.retry_after_sec,
+        )
+    })
+}
+
 pub fn is_transient(r: &HttpResp) -> bool {
     (!r.ok
         && matches!(
@@ -484,6 +497,9 @@ pub fn fetch_feed(feed: &str, cursor: &str, query: &str) -> FeedResult {
 
     if !r.ok {
         return feed_err(r.err_code, r.err_detail, r.status, r.retry_after_sec);
+    }
+    if let Some(limited) = rate_limited(&r) {
+        return limited;
     }
     match r.status {
         200 => {}
@@ -770,6 +786,9 @@ pub fn mark_watched(video_id: &str, pos_sec: f64, dur_sec: f64) -> FeedResult {
     if !r.ok {
         return feed_err(r.err_code, r.err_detail, r.status, r.retry_after_sec);
     }
+    if let Some(limited) = rate_limited(&r) {
+        return limited;
+    }
     if matches!(r.status, 401 | 403) {
         return feed_err(ErrorCode::LoginRequired, "session rejected", r.status, 0);
     }
@@ -862,6 +881,19 @@ mod tests {
             &mut tok,
         );
         items
+    }
+
+    #[test]
+    fn http_429_stays_retryable_with_its_wait() {
+        let r = HttpResp {
+            ok: true,
+            status: 429,
+            retry_after_sec: 33,
+            ..Default::default()
+        };
+        let e = rate_limited(&r).unwrap();
+        assert_eq!((e.code, e.retry_after_sec), (ErrorCode::RateLimited, 33));
+        assert!(rate_limited(&HttpResp::default()).is_none());
     }
 
     #[test]

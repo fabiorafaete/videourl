@@ -350,6 +350,15 @@ fn classify_reqwest_err(e: &reqwest::Error) -> (ErrorCode, String) {
     }
 }
 
+/// A body that stalls is a timeout, not a reset: a reset is asked again at once, which would
+/// double the wait.
+fn is_read_timeout(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::TimedOut
+        || e.get_ref()
+            .and_then(|inner| inner.downcast_ref::<reqwest::Error>())
+            .is_some_and(reqwest::Error::is_timeout)
+}
+
 /// O servidor apaga cookies com Max-Age=0 ou com uma data de validade em 1970.
 fn is_cookie_removal(set_cookie: &str) -> bool {
     set_cookie.split(';').skip(1).any(|attr| {
@@ -558,10 +567,15 @@ fn do_single_hop(
                 buf.extend_from_slice(&chunk[..n]);
             }
             Err(e) => {
+                let err_code = if is_read_timeout(&e) {
+                    ErrorCode::NetworkTimeout
+                } else {
+                    ErrorCode::ConnectionReset
+                };
                 return HttpResp {
                     ok: false,
                     status,
-                    err_code: ErrorCode::ConnectionReset,
+                    err_code,
                     err_detail: format!("read body failed: {}", e),
                     final_url: target_url.to_string(),
                     ..Default::default()
@@ -595,6 +609,35 @@ pub fn http_request(
     use_jar: bool,
     follow_redirects: bool,
     max_bytes_override: usize,
+) -> HttpResp {
+    request_with_policy(
+        method,
+        target_url,
+        cfg,
+        body,
+        ua_str,
+        hdrs,
+        use_jar,
+        follow_redirects,
+        max_bytes_override,
+        true,
+    )
+}
+
+/// [`http_request`] with the choice of not repeating a request whose answer was lost: the server
+/// may have already carried it out (posted the comment, created the playlist).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn request_with_policy(
+    method: &str,
+    target_url: &str,
+    cfg: &Value,
+    body: &str,
+    ua_str: &str,
+    hdrs: &[(String, String)],
+    use_jar: bool,
+    follow_redirects: bool,
+    max_bytes_override: usize,
+    repeatable: bool,
 ) -> HttpResp {
     let timeout_sec = cfg
         .get("http_timeout_sec")
@@ -644,8 +687,9 @@ pub fn http_request(
             max_bytes,
             use_jar,
         );
-        if (!res.ok && res.err_code == ErrorCode::ConnectionReset)
-            || (res.ok && matches!(res.status, 502 | 503 | 504))
+        if repeatable
+            && ((!res.ok && res.err_code == ErrorCode::ConnectionReset)
+                || (res.ok && matches!(res.status, 502 | 503 | 504)))
         {
             if res.ok {
                 std::thread::sleep(Duration::from_millis(180));
@@ -768,6 +812,50 @@ pub fn shutdown_http() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// Local server that always sends `answer` and keeps the connection open. Counts requests.
+    fn server(answer: &'static str) -> (String, Arc<AtomicUsize>) {
+        use std::io::{BufRead, BufReader, Write};
+        let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", srv.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let seen = hits.clone();
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for mut c in srv.incoming().flatten() {
+                let mut lines = BufReader::new(c.try_clone().unwrap()).lines();
+                while lines.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
+                seen.fetch_add(1, Ordering::SeqCst);
+                let _ = c.write_all(answer.as_bytes());
+                open.push(c);
+            }
+        });
+        (url, hits)
+    }
+
+    fn post(url: &str, repeatable: bool) -> HttpResp {
+        let cfg = serde_json::json!({"http_timeout_sec": 2});
+        request_with_policy("POST", url, &cfg, "", "t", &[], false, false, 0, repeatable)
+    }
+
+    #[test]
+    fn only_a_repeatable_request_is_sent_twice() {
+        let answer = "HTTP/1.1 503 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        for (repeatable, expected) in [(true, 2), (false, 1)] {
+            let (url, hits) = server(answer);
+            assert_eq!(post(&url, repeatable).status, 503);
+            assert_eq!(hits.load(Ordering::SeqCst), expected);
+        }
+    }
+
+    #[test]
+    fn stalled_body_is_a_timeout_and_is_not_asked_again() {
+        let (url, hits) = server("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc");
+        assert_eq!(post(&url, true).err_code, ErrorCode::NetworkTimeout);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn root_domain_separa_sites_com_br() {

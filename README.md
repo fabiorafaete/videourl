@@ -52,17 +52,28 @@ videourl/
 - **Linux / macOS / Third-party FFI:** Standard C-ABI (`cdylib`) documented in [docs/FFI_ABI.md](docs/FFI_ABI.md) and [include/videourl.h](include/videourl.h).
 
 ## Building from Source
+Requires stable Rust and a C compiler (MinGW-w64 or MSVC on Windows, `cc` elsewhere) for `third_party/quickjs/`.
+
 ### Windows / Desktop
 ```bash
-cargo build --release
-cargo test
+cargo build --release   # target/release/videourl.dll (.so on Linux, .dylib on macOS)
 ```
 
 ### Android (`libvideourl.so`)
+Requires the Android NDK (r27+) with `ANDROID_NDK_HOME` set.
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install cargo-ndk --locked
 cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 30 -o ./out/jniLibs build --release
+```
+
+### Tests
+```bash
+cargo fmt --check
+cargo clippy --all-targets
+cargo test                       # offline and deterministic
+cargo test -- --ignored          # optional: uses the real network
+cargo ndk -t arm64-v8a check     # src/jni_android.rs is only compiled for Android
 ```
 
 ## Cookie Support

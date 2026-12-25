@@ -330,7 +330,10 @@ aB=function(a,b="",c=""){a=new Q(a);a.set("alr","yes");return a};
             loaded.resolve(&[Protected::from_format(&direct).unwrap()]),
             ["https://m.example/v?n=321"]
         );
-        assert!(Cipher::from_cached_json(r#"{"version":999,"script":"x","signature_timestamp":1}"#).is_none());
+        assert!(Cipher::from_cached_json(
+            r#"{"version":999,"script":"x","signature_timestamp":1}"#
+        )
+        .is_none());
         assert!(Cipher::from_cached_json("not json").is_none());
     }
 

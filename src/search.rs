@@ -328,7 +328,7 @@ fn search_tiktok(q: &str, limit: usize, cursor: &str, cfg: &Value) -> SearchResu
 
     let next_off = off
         .parse::<usize>()
-        .map(|n| (n + limit).to_string())
+        .map(|n| n.saturating_add(limit).to_string())
         .unwrap_or_else(|_| (1 + limit).to_string());
     SearchResult {
         ok: true,
@@ -401,7 +401,7 @@ fn search_dailymotion(q: &str, limit: usize, cursor: &str, cfg: &Value) -> Searc
             }
             let next_pg = if has_more {
                 page.parse::<usize>()
-                    .map(|p| (p + 1).to_string())
+                    .map(|p| p.saturating_add(1).to_string())
                     .unwrap_or_else(|_| "2".to_string())
             } else {
                 String::new()
@@ -423,7 +423,10 @@ fn search_dailymotion(q: &str, limit: usize, cursor: &str, cfg: &Value) -> Searc
 
 fn looks_like_duration(s: &str) -> bool {
     let parts: Vec<&str> = s.split(':').collect();
-    (2..=3).contains(&parts.len()) && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    (2..=3).contains(&parts.len())
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn split_music_subtitle(channel: &str, duration: &mut String) -> (String, String) {
@@ -438,12 +441,27 @@ fn split_music_subtitle(channel: &str, duration: &mut String) -> (String, String
             *duration = part.to_string();
             continue;
         }
-        if matches!(part, "Song" | "Música" | "Video" | "Vídeo" | "Album" | "Álbum" | "Artist" | "Artista" | "Playlist") {
+        if matches!(
+            part,
+            "Song"
+                | "Música"
+                | "Video"
+                | "Vídeo"
+                | "Album"
+                | "Álbum"
+                | "Artist"
+                | "Artista"
+                | "Playlist"
+        ) {
             continue;
         }
         if artist.is_empty() {
             artist = part.to_string();
-        } else if album.is_empty() && !part.ends_with("views") && !part.ends_with("visualizações") && !part.ends_with("plays") {
+        } else if album.is_empty()
+            && !part.ends_with("views")
+            && !part.ends_with("visualizações")
+            && !part.ends_with("plays")
+        {
             album = part.to_string();
         }
     }
@@ -461,7 +479,10 @@ fn feed_data_to_search_result(
         return SearchResult::err(plat_name, q, res.code, res.error);
     }
     let data = &res.data;
-    let has_more = data.get("hasMore").and_then(|v| v.as_bool()).unwrap_or(false);
+    let has_more = data
+        .get("hasMore")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let next_cursor = data
         .get("nextCursor")
         .and_then(|v| v.as_str())
@@ -470,7 +491,12 @@ fn feed_data_to_search_result(
     let mut items = Vec::new();
     if let Some(arr) = data.get("items").and_then(|v| v.as_array()) {
         for o in arr {
-            let title = o.get("title").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let title = o
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
             let url = o
                 .get("url")
                 .and_then(|v| v.as_str())
@@ -481,10 +507,18 @@ fn feed_data_to_search_result(
             if title.is_empty() || url.is_empty() {
                 continue;
             }
-            let mut duration = o.get("duration").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let mut duration = o
+                .get("duration")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             let channel = o.get("channel").and_then(|v| v.as_str()).unwrap_or("");
             let (artist, album) = split_music_subtitle(channel, &mut duration);
-            let thumbnail = o.get("thumb").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let thumbnail = o
+                .get("thumbnail")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             items.push(SearchItem {
                 title,
                 url,
@@ -590,7 +624,8 @@ mod tests {
         assert_eq!(dur, "5:20");
 
         let mut existing = "4:01".to_string();
-        let (a2, al2) = split_music_subtitle("Song • Legião Urbana • As Quatro Estações", &mut existing);
+        let (a2, al2) =
+            split_music_subtitle("Song • Legião Urbana • As Quatro Estações", &mut existing);
         assert_eq!(a2, "Legião Urbana");
         assert_eq!(al2, "As Quatro Estações");
         assert_eq!(existing, "4:01");
@@ -608,7 +643,7 @@ mod tests {
                     "url": "https://music.youtube.com/watch?v=a5uQMwRMHcs",
                     "channel": "Daft Punk • Random Access Memories • 5:37",
                     "duration": "",
-                    "thumb": "https://lh3.googleusercontent.com/cover.jpg"
+                    "thumbnail": "https://lh3.googleusercontent.com/cover.jpg"
                 }
             ]
         }));

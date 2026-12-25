@@ -5,9 +5,19 @@ use std::time::Duration;
 
 use crate::config::{get_rules, ua};
 use crate::feeds::{feed_err, feed_rules, is_transient, is_video_id, text_of, FeedResult};
-use crate::http_client::{build_yt_auth_header, http_request, yt_session_info, HttpResp};
+use crate::http_client::{build_yt_auth_header, request_with_policy, yt_session_info, HttpResp};
 use crate::locale::get_lang_country;
 use crate::types::ErrorCode;
+
+/// Actions that add something each time they run. When the answer is lost they may have worked, so
+/// repeating them could publish a comment or create a playlist twice.
+fn is_repeatable(path: &str) -> bool {
+    let action = path.split('?').next().unwrap_or(path);
+    !matches!(
+        action,
+        "comment/create_comment" | "playlist/create" | "browse/edit_playlist"
+    )
+}
 
 pub fn yt_auth_post(
     path: &str,
@@ -73,6 +83,8 @@ pub fn yt_auth_post(
         .and_then(|v| v.as_u64())
         .unwrap_or(3)
         .clamp(1, 5) as usize;
+    let repeatable = is_repeatable(path);
+    let max_att = if repeatable { max_att } else { 1 };
     let base_ms = rt
         .and_then(|v| v.get("base_delay_ms"))
         .and_then(|v| v.as_u64())
@@ -103,8 +115,8 @@ pub fn yt_auth_post(
             hdrs.push(("Authorization".to_string(), auth));
             hdrs.push(("X-Goog-AuthUser".to_string(), "0".to_string()));
         }
-        r = http_request(
-            "POST", &url, &cfg, &body_str, &desk_ua, &hdrs, true, false, max_b,
+        r = request_with_policy(
+            "POST", &url, &cfg, &body_str, &desk_ua, &hdrs, true, false, max_b, repeatable,
         );
         if !is_transient(&r) || att + 1 == max_att {
             break;
@@ -719,4 +731,22 @@ pub fn yt_post_comment(video_id: &str, text: &str) -> FeedResult {
         );
     }
     FeedResult::ok(json!({"videoId": vid, "commented": true}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actions_that_add_something_are_sent_once() {
+        for once in [
+            "comment/create_comment?prettyPrint=false",
+            "playlist/create?prettyPrint=false",
+            "browse/edit_playlist?prettyPrint=false",
+        ] {
+            assert!(!is_repeatable(once), "{once}");
+        }
+        assert!(is_repeatable("next?prettyPrint=false"));
+        assert!(is_repeatable("like/like?prettyPrint=false"));
+    }
 }

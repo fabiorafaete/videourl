@@ -91,6 +91,15 @@ impl Client {
             .collect()
     }
 
+    /// Version sent in both the body and the header; YouTube distrusts requests where they differ.
+    fn effective_version(&self, live_web_version: String) -> String {
+        if self.name == "WEB" && !live_web_version.is_empty() {
+            live_web_version
+        } else {
+            self.version.clone()
+        }
+    }
+
     fn payload(&self, video_id: &str, visitor: &str, cipher: Option<&Cipher>) -> String {
         let (hl, gl) = get_lang_country();
         let (live_web_ver, rollout_token) = if self.name == "WEB" {
@@ -98,11 +107,7 @@ impl Client {
         } else {
             (String::new(), String::new())
         };
-        let client_version = if !live_web_ver.is_empty() {
-            live_web_ver.as_str()
-        } else {
-            self.version.as_str()
-        };
+        let client_version = self.effective_version(live_web_ver);
         let mut client = json!({
             "clientName": self.name, "clientVersion": client_version, "hl": hl, "gl": gl
         });
@@ -186,7 +191,8 @@ pub fn request(c: &Client, video_id: &str, visitor: &str, cfg: &Value) -> Outcom
     }
     if !c.id.is_empty() {
         hdrs.push(("X-YouTube-Client-Name".into(), c.id.clone()));
-        hdrs.push(("X-YouTube-Client-Version".into(), c.version.clone()));
+        let live = super::visitor::web_client_meta().0;
+        hdrs.push(("X-YouTube-Client-Version".into(), c.effective_version(live)));
     }
     let payload = c.payload(video_id, visitor, cipher.as_deref());
     let r = http_request(
@@ -309,6 +315,17 @@ fn with_po_token(mut url: String, pot: &str) -> String {
 mod tests {
     use super::*;
     use crate::config::embedded_rules;
+
+    #[test]
+    fn only_the_web_client_takes_the_live_version() {
+        let rules = embedded_rules();
+        let signed = Client::signed(rules);
+        let web = signed.iter().find(|c| c.name == "WEB").unwrap();
+        assert_eq!(web.effective_version("9.9".into()), "9.9");
+        assert_eq!(web.effective_version(String::new()), web.version);
+        let other = &Client::from_rules(rules)[0];
+        assert_eq!(other.effective_version("9.9".into()), other.version);
+    }
 
     #[test]
     fn clientes_das_regras_e_pedido() {

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -135,6 +136,8 @@ pub fn ensure_boot_loaded() {
         g.active_raw = EMBEDDED_RULES_RAW.to_string();
         g.active_ver = emb_ver.clone();
         g.active_val = emb_val;
+        g.meta = RulesMeta::default(); // may belong to a previous directory
+        let mut has_cached_rules = false;
 
         let dir = if !g.custom_dir.is_empty() {
             PathBuf::from(&g.custom_dir)
@@ -147,6 +150,7 @@ pub fn ensure_boot_loaded() {
         if let Ok(raw) = fs::read_to_string(&cached_file) {
             if let Ok(val) = serde_json::from_str::<Value>(&raw) {
                 if crate::rules_guard::validate(&val).is_ok() {
+                    has_cached_rules = true;
                     let cver = val
                         .get("version")
                         .and_then(|v| v.as_str())
@@ -162,7 +166,7 @@ pub fn ensure_boot_loaded() {
 
         if let Ok(mraw) = fs::read_to_string(&meta_file) {
             if let Ok(m) = serde_json::from_str::<RulesMeta>(&mraw) {
-                g.meta = m;
+                g.meta = usable_meta(m, has_cached_rules);
             }
         }
     }
@@ -196,13 +200,30 @@ pub fn get_meta_snapshot() -> RulesMeta {
     CFG_STATE.read().map(|g| g.meta.clone()).unwrap_or_default()
 }
 
+/// Best effort: the files are caches, so a failed write only costs a new download.
 pub(crate) fn write_atomic(path: &Path, content: &str) {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let tmp = path.with_extension("json.tmp");
-    if fs::write(&tmp, content).is_ok() {
-        let _ = fs::rename(&tmp, path);
+    // One temporary file per write: two threads sharing it would publish mixed content.
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("{}-{seq}.tmp", std::process::id()));
+    if fs::write(&tmp, content).is_err() || fs::rename(&tmp, path).is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+}
+
+/// The ETag and the check time describe the `rules.json` next to them. Without that file the
+/// server would answer 304 forever and the embedded rules would never be updated.
+fn usable_meta(saved: RulesMeta, has_cached_rules: bool) -> RulesMeta {
+    if has_cached_rules {
+        saved
+    } else {
+        RulesMeta {
+            last_fail_check: saved.last_fail_check,
+            ..Default::default()
+        }
     }
 }
 
@@ -327,4 +348,44 @@ pub fn ep(cfg: &Value, key: &str) -> String {
 
 pub fn cv(cfg: &Value, key: &str) -> String {
     section_text(cfg, "client_versions", key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn etag_is_dropped_without_the_rules_it_describes() {
+        let saved = RulesMeta {
+            last_check: 5.0,
+            etag: "\"abc\"".into(),
+            last_fail_check: 7.0,
+        };
+        assert_eq!(usable_meta(saved.clone(), true).etag, "\"abc\"");
+        let m = usable_meta(saved, false);
+        assert!(m.etag.is_empty() && m.last_check == 0.0);
+        assert_eq!(m.last_fail_check, 7.0);
+    }
+
+    #[test]
+    fn concurrent_writes_never_publish_mixed_content() {
+        let dir = std::env::temp_dir().join(format!("videourl-atomic-{}", std::process::id()));
+        let file = dir.join("x.json");
+        std::thread::scope(|s| {
+            for c in ["a", "b", "c", "d"] {
+                let file = &file;
+                s.spawn(move || {
+                    for _ in 0..20 {
+                        write_atomic(file, &c.repeat(50_000));
+                    }
+                });
+            }
+        });
+        let got = fs::read_to_string(&file).unwrap();
+        let left = fs::read_dir(&dir).unwrap().count();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got.len(), 50_000);
+        assert!(got.bytes().all(|b| b == got.as_bytes()[0]));
+        assert_eq!(left, 1, "temporary files left behind");
+    }
 }

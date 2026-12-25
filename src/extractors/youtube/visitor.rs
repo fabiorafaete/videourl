@@ -108,7 +108,10 @@ pub fn current(video_id: &str, cfg: &Value) -> String {
 /// Live `WEB` client version and rollout token discovered from session data, if available.
 pub fn web_client_meta() -> (String, String) {
     let s = store();
-    (s.visitor.web_version.clone(), s.visitor.rollout_token.clone())
+    (
+        s.visitor.web_version.clone(),
+        s.visitor.rollout_token.clone(),
+    )
 }
 
 /// Um endereço obtido com este visitante abriu.
@@ -169,9 +172,7 @@ fn fetch(video_id: &str, cfg: &Value) -> SessionMeta {
 }
 
 fn is_web_version(s: &str) -> bool {
-    s.contains('.')
-        && s.len() >= 8
-        && s.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+    s.contains('.') && s.len() >= 8 && s.bytes().all(|b| b.is_ascii_digit() || b == b'.')
 }
 
 fn from_session_data(body: &str) -> SessionMeta {

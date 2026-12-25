@@ -1,3 +1,8 @@
+//! C-ABI layer. Contract shared by every function:
+//! - `const char*` arguments are null or NUL-terminated, and only read during the call;
+//! - panics never cross the boundary;
+//! - functions may be called from any thread.
+
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 pub mod cache;
@@ -110,17 +115,25 @@ unsafe fn write_buf(s: &str, out_buf: *mut c_char, buf_len: c_int, feed_schema: 
     false
 }
 
-fn wrap_feed_alloc<F: FnOnce() -> FeedResult>(f: F) -> *mut c_char {
-    let res = catch_unwind(AssertUnwindSafe(|| {
+/// Panic boundary shared by the C-ABI and JNI layers: loads the rules, runs `f`, and turns a
+/// panic into the value of `on_panic`.
+pub(crate) fn guarded<T>(on_panic: impl FnOnce() -> T, f: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(|| {
         ensure_init();
-        f().to_json()
-    }));
-    match res {
-        Ok(s) => to_c_alloc(&s),
-        Err(_) => to_c_alloc(&feed_err(ErrorCode::Internal, "internal panic", 0, 0).to_json()),
-    }
+        f()
+    }))
+    .unwrap_or_else(|_| on_panic())
 }
 
+pub(crate) fn feed_panic_json() -> String {
+    feed_err(ErrorCode::Internal, "internal panic", 0, 0).to_json()
+}
+
+fn wrap_feed_alloc<F: FnOnce() -> FeedResult>(f: F) -> *mut c_char {
+    to_c_alloc(&guarded(feed_panic_json, || f().to_json()))
+}
+
+/// Loads the rules. Optional: every other function does it on demand. Returns 0, or -1 on failure.
 #[no_mangle]
 pub extern "C" fn init() -> c_int {
     catch_unwind(|| {
@@ -130,17 +143,20 @@ pub extern "C" fn init() -> c_int {
     .unwrap_or(-1)
 }
 
+/// Sets the language (`pt-BR`); null or empty goes back to the system one. Clears the URL cache.
 #[no_mangle]
 pub extern "C" fn set_locale(loc: *const c_char) -> c_int {
     catch_unwind(|| {
         ensure_init();
         let s = unsafe { cstr_to_str(loc) }.unwrap_or("");
         loc_set_locale(s);
+        clear_cache(); // cached results carry the audio track of the previous language
         0
     })
     .unwrap_or(-1)
 }
 
+/// Overrides the User-Agent of every request; null or empty removes the override.
 #[no_mangle]
 pub extern "C" fn set_user_agent(ua_ptr: *const c_char) -> c_int {
     catch_unwind(|| {
@@ -152,6 +168,7 @@ pub extern "C" fn set_user_agent(ua_ptr: *const c_char) -> c_int {
     .unwrap_or(-1)
 }
 
+/// Directory for cached rules and player data, reloaded at once. It must be writable by the app.
 #[no_mangle]
 pub extern "C" fn set_config_path(path: *const c_char) -> c_int {
     catch_unwind(|| {
@@ -164,22 +181,29 @@ pub extern "C" fn set_config_path(path: *const c_char) -> c_int {
     .unwrap_or(-1)
 }
 
+/// Preferred maximum video height; 0 or less means 720. Clears the URL cache.
 #[no_mangle]
 pub extern "C" fn set_max_height(max_h: c_int) -> c_int {
     catch_unwind(|| {
         ensure_init();
         types_set_max_height(max_h);
+        clear_cache(); // cached results were chosen for the previous height
         0
     })
     .unwrap_or(-1)
 }
 
+/// Name of an error code, as a static string. The caller must NOT free it.
 #[no_mangle]
 pub extern "C" fn error_code_name(code: c_int) -> *const c_char {
     let ec = ErrorCode::from_i32(code).unwrap_or(ErrorCode::Internal);
     ec.c_name().as_ptr() as *const c_char
 }
 
+/// Extracts the media addresses of `raw_url`. Blocks on the network.
+///
+/// Writes NUL-terminated JSON into `out_buf`, which must have at least `buf_len` writable bytes.
+/// Returns `false` on failure; if the buffer is small the JSON has `errorCode` 17.
 #[no_mangle]
 pub extern "C" fn extract_video_url(
     raw_url: *const c_char,
@@ -209,6 +233,9 @@ pub extern "C" fn extract_video_url(
     })
 }
 
+/// Same as [`extract_video_url`], without a caller buffer.
+///
+/// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
 pub extern "C" fn extract_video_url_alloc(raw_url: *const c_char) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| unsafe {
@@ -229,6 +256,10 @@ pub extern "C" fn extract_video_url_alloc(raw_url: *const c_char) -> *mut c_char
     })
 }
 
+/// Searches a platform. Blocks on the network. Null strings count as empty.
+///
+/// Writes NUL-terminated JSON into `out_buf`, which must have at least `buf_len` writable bytes.
+/// Returns `false` on failure; if the buffer is small the JSON has `errorCode` 17.
 #[no_mangle]
 pub extern "C" fn search_videos(
     platform: *const c_char,
@@ -258,6 +289,7 @@ pub extern "C" fn search_videos(
     })
 }
 
+/// Imports `cookies.txt` or `Cookie:` text, kept only in memory. Returns how many were read, or -1.
 #[no_mangle]
 pub extern "C" fn set_cookies(platform: *const c_char, raw: *const c_char) -> c_int {
     catch_unwind(|| unsafe {
@@ -275,6 +307,7 @@ pub extern "C" fn set_cookies(platform: *const c_char, raw: *const c_char) -> c_
     .unwrap_or(-1)
 }
 
+/// Same as [`set_cookies`] for a file on disk. Returns -1 if it cannot be read.
 #[no_mangle]
 pub extern "C" fn load_cookies_file(path: *const c_char) -> c_int {
     catch_unwind(|| unsafe {
@@ -294,6 +327,7 @@ pub extern "C" fn load_cookies_file(path: *const c_char) -> c_int {
     .unwrap_or(-1)
 }
 
+/// Forgets the cookies of a platform and clears the URL cache.
 #[no_mangle]
 pub extern "C" fn clear_cookies(platform: *const c_char) -> c_int {
     catch_unwind(|| unsafe {
@@ -307,6 +341,9 @@ pub extern "C" fn clear_cookies(platform: *const c_char) -> c_int {
     .unwrap_or(-1)
 }
 
+/// Cookies of a platform as `name<TAB>value` lines. Sensitive: never log the result.
+///
+/// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
 pub extern "C" fn get_cookies(platform: *const c_char) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| unsafe {
@@ -318,6 +355,9 @@ pub extern "C" fn get_cookies(platform: *const c_char) -> *mut c_char {
     .unwrap_or_else(|_| to_c_alloc(""))
 }
 
+/// Tells whether the loaded cookies are enough for account features, without their values.
+///
+/// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
 pub extern "C" fn yt_session_status() -> *mut c_char {
     catch_unwind(|| {
@@ -329,6 +369,9 @@ pub extern "C" fn yt_session_status() -> *mut c_char {
     })
 }
 
+/// Reads a YouTube feed; `cursor` may be null for the first page.
+///
+/// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
 pub extern "C" fn yt_feed_alloc(feed: *const c_char, cursor: *const c_char) -> *mut c_char {
     wrap_feed_alloc(|| unsafe {
@@ -338,6 +381,9 @@ pub extern "C" fn yt_feed_alloc(feed: *const c_char, cursor: *const c_char) -> *
     })
 }
 
+/// Same as [`yt_feed_alloc`], for the feeds that take a query.
+///
+/// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
 pub extern "C" fn yt_feed_query_alloc(
     feed: *const c_char,
@@ -352,6 +398,10 @@ pub extern "C" fn yt_feed_query_alloc(
     })
 }
 
+/// Same as [`yt_feed_alloc`], into a caller buffer.
+///
+/// Writes NUL-terminated JSON into `out_buf`, which must have at least `buf_len` writable bytes.
+/// Returns `false` on failure; if the buffer is small the JSON has `errorCode` 17.
 #[no_mangle]
 pub extern "C" fn yt_feed(
     feed: *const c_char,
@@ -377,6 +427,9 @@ pub extern "C" fn yt_feed(
     })
 }
 
+/// Adds a video to the history of the connected account.
+///
+/// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
 pub extern "C" fn yt_mark_watched(
     video_id: *const c_char,
@@ -391,6 +444,7 @@ pub extern "C" fn yt_mark_watched(
     })
 }
 
+/// Sets the YouTube PO token; null or empty removes it.
 #[no_mangle]
 pub extern "C" fn set_yt_po_token(tok: *const c_char) -> c_int {
     catch_unwind(|| unsafe {
@@ -402,6 +456,9 @@ pub extern "C" fn set_yt_po_token(tok: *const c_char) -> c_int {
     .unwrap_or(-1)
 }
 
+/// Details of a YouTube video.
+///
+/// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
 pub extern "C" fn yt_video_info(video_id: *const c_char) -> *mut c_char {
     wrap_feed_alloc(|| unsafe {
@@ -412,6 +469,9 @@ pub extern "C" fn yt_video_info(video_id: *const c_char) -> *mut c_char {
     })
 }
 
+/// A page of comments; `cursor` may be null for the first one.
+///
+/// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
 pub extern "C" fn yt_comments(video_id: *const c_char, cursor: *const c_char) -> *mut c_char {
     wrap_feed_alloc(|| unsafe {
@@ -421,6 +481,9 @@ pub extern "C" fn yt_comments(video_id: *const c_char, cursor: *const c_char) ->
     })
 }
 
+/// `action`: `like`, `dislike` or `unlike`.
+///
+/// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
 pub extern "C" fn yt_like(video_id: *const c_char, action: *const c_char) -> *mut c_char {
     wrap_feed_alloc(|| unsafe {
@@ -434,6 +497,9 @@ pub extern "C" fn yt_like(video_id: *const c_char, action: *const c_char) -> *mu
     })
 }
 
+/// Subscribes to a channel, or unsubscribes when `subscribe` is 0.
+///
+/// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
 pub extern "C" fn yt_subscribe(channel_id: *const c_char, subscribe: c_int) -> *mut c_char {
     wrap_feed_alloc(|| unsafe {
@@ -444,6 +510,9 @@ pub extern "C" fn yt_subscribe(channel_id: *const c_char, subscribe: c_int) -> *
     })
 }
 
+/// Creates a playlist. Sent only once: after a network error it may exist anyway.
+///
+/// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
 pub extern "C" fn yt_create_playlist(
     title: *const c_char,
@@ -460,6 +529,9 @@ pub extern "C" fn yt_create_playlist(
     })
 }
 
+/// Adds a video to a playlist. Sent only once: after a network error it may be there anyway.
+///
+/// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
 pub extern "C" fn yt_playlist_add(
     playlist_id: *const c_char,
@@ -476,6 +548,9 @@ pub extern "C" fn yt_playlist_add(
     })
 }
 
+/// Posts a comment. Sent only once: after a network error it may be published anyway.
+///
+/// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
 pub extern "C" fn yt_comment(video_id: *const c_char, text: *const c_char) -> *mut c_char {
     wrap_feed_alloc(|| unsafe {
@@ -489,6 +564,8 @@ pub extern "C" fn yt_comment(video_id: *const c_char, text: *const c_char) -> *m
     })
 }
 
+/// Releases a string returned by this library. Null is ignored. Call it once per pointer, and never on
+/// [`get_version`], [`error_code_name`] or memory from another allocator.
 #[no_mangle]
 pub extern "C" fn free_result(p: *mut c_char) {
     if !p.is_null() {
@@ -498,6 +575,7 @@ pub extern "C" fn free_result(p: *mut c_char) {
     }
 }
 
+/// Replaces the rules in memory with JSON the host app trusts. Returns 0, or -1 if refused.
 #[no_mangle]
 pub extern "C" fn update_rules_json(rules_json: *const c_char) -> c_int {
     catch_unwind(|| unsafe {
@@ -521,6 +599,9 @@ pub extern "C" fn get_version() -> *const c_char {
     concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr() as *const c_char
 }
 
+/// Version of the active rules.
+///
+/// Returns a `malloc`ed NUL-terminated UTF-8 string: release it with [`free_result`].
 #[no_mangle]
 pub extern "C" fn get_rules_version() -> *mut c_char {
     catch_unwind(|| {
@@ -530,6 +611,7 @@ pub extern "C" fn get_rules_version() -> *mut c_char {
     .unwrap_or_else(|_| to_c_alloc("0.0.0"))
 }
 
+/// Warms up connections and the player script. Blocks on the network: call it from a background thread.
 #[no_mangle]
 pub extern "C" fn prewarm() {
     let _ = catch_unwind(|| {
@@ -569,4 +651,34 @@ pub extern "C" fn videourl_shutdown() {
     let _ = catch_unwind(|| {
         shutdown_http();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changing_the_height_drops_results_chosen_for_the_old_one() {
+        let res = ExtractResult {
+            ok: true,
+            url_video: "https://example.com/v.mp4".into(),
+            ..Default::default()
+        };
+        crate::cache::put_cached("height-test", &res, 10, 900, 0);
+        assert!(crate::cache::get_cached("height-test").is_some());
+        assert_eq!(set_max_height(720), 0);
+        assert!(crate::cache::get_cached("height-test").is_none());
+    }
+
+    #[test]
+    fn guarded_turns_a_panic_into_the_fallback() {
+        assert_eq!(guarded(|| -1, || 7), 7);
+        assert_eq!(guarded(|| -1, || panic!("expected by the test")), -1);
+
+        let p = wrap_feed_alloc(|| panic!("expected by the test"));
+        let json = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
+        free_result(p);
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["errorName"], "ERR_INTERNAL");
+    }
 }
