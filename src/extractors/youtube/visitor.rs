@@ -23,6 +23,10 @@ struct Visitor {
     value: String,
     since: f64,
     proven: bool,
+    #[serde(default)]
+    web_version: String,
+    #[serde(default)]
+    rollout_token: String,
 }
 
 impl Visitor {
@@ -88,15 +92,23 @@ pub fn current(video_id: &str, cfg: &Value) -> String {
             return s.visitor.value.clone();
         }
     }
-    let value = fetch(video_id, cfg);
-    if !value.is_empty() {
+    let meta = fetch(video_id, cfg);
+    if !meta.visitor.is_empty() {
         store().visitor = Visitor {
-            value: value.clone(),
+            value: meta.visitor.clone(),
             since: now,
             proven: false,
+            web_version: meta.web_version,
+            rollout_token: meta.rollout_token,
         };
     }
-    value
+    meta.visitor
+}
+
+/// Live `WEB` client version and rollout token discovered from session data, if available.
+pub fn web_client_meta() -> (String, String) {
+    let s = store();
+    (s.visitor.web_version.clone(), s.visitor.rollout_token.clone())
 }
 
 /// Um endereço obtido com este visitante abriu.
@@ -117,7 +129,14 @@ pub fn reject(value: &str) {
     }
 }
 
-fn fetch(video_id: &str, cfg: &Value) -> String {
+#[derive(Debug, Clone, Default, PartialEq)]
+struct SessionMeta {
+    visitor: String,
+    web_version: String,
+    rollout_token: String,
+}
+
+fn fetch(video_id: &str, cfg: &Value) -> SessionMeta {
     let get = |url: String| {
         let consent = [("Cookie", "CONSENT=YES+cb.20210328-17-p0.en+FX+100")];
         let r = http_request(
@@ -139,26 +158,63 @@ fn fetch(video_id: &str, cfg: &Value) -> String {
     };
     // Resposta de poucos KB; a página do vídeo, com mais de 1 MB, fica de reserva.
     let light = from_session_data(&get(ep(cfg, "yt_session_data")));
-    if light.is_empty() {
-        from_page(&get(ep(cfg, "yt_watch").replace("%s", video_id)))
+    if light.visitor.is_empty() {
+        SessionMeta {
+            visitor: from_page(&get(ep(cfg, "yt_watch").replace("%s", video_id))),
+            ..Default::default()
+        }
     } else {
         light
     }
 }
 
-fn from_session_data(body: &str) -> String {
-    fn find(v: &Value) -> Option<&str> {
+fn is_web_version(s: &str) -> bool {
+    s.contains('.')
+        && s.len() >= 8
+        && s.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+}
+
+fn from_session_data(body: &str) -> SessionMeta {
+    fn find_visitor(v: &Value) -> Option<&str> {
         match v {
             Value::String(s) => (s.len() >= 24 && s.starts_with("Cg")).then_some(s.as_str()),
-            Value::Array(a) => a.iter().find_map(find),
+            Value::Array(a) => a.iter().find_map(find_visitor),
             _ => None,
         }
     }
     let json = body.trim_start_matches(")]}'").trim();
-    serde_json::from_str::<Value>(json)
-        .ok()
-        .and_then(|v| find(&v).map(str::to_string))
-        .unwrap_or_default()
+    let Ok(v) = serde_json::from_str::<Value>(json) else {
+        return SessionMeta::default();
+    };
+    let dev = v
+        .get(0)
+        .and_then(|x| x.get(2))
+        .and_then(|x| x.get(0))
+        .and_then(|x| x.get(0));
+    let visitor = dev
+        .and_then(|d| d.get(13))
+        .and_then(Value::as_str)
+        .filter(|s| s.len() >= 24 && s.starts_with("Cg"))
+        .or_else(|| find_visitor(&v))
+        .unwrap_or("")
+        .to_string();
+    let web_version = dev
+        .and_then(|d| d.get(16))
+        .and_then(Value::as_str)
+        .filter(|s| is_web_version(s))
+        .unwrap_or("")
+        .to_string();
+    let rollout_token = dev
+        .and_then(|d| d.get(107))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string();
+    SessionMeta {
+        visitor,
+        web_version,
+        rollout_token,
+    }
 }
 
 fn from_page(body: &str) -> String {
@@ -180,6 +236,7 @@ mod tests {
             value: "a".into(),
             since: 1000.0,
             proven: false,
+            ..Default::default()
         };
         assert!(v.usable(1100.0) && !v.usable(1000.0 + NEW_TTL_SEC));
         assert!(v.confirm("a") && !v.confirm("a"), "grava uma vez só");
@@ -193,12 +250,22 @@ mod tests {
     fn le_as_duas_origens_e_ignora_lixo() {
         let id = "CgtBQkNERUZHSElKSyiQ1234567890%3D%3D";
         assert_eq!(
-            from_session_data(&format!(")]}}'\n[[1,[\"x\",\"{id}\"]]]")),
+            from_session_data(&format!(")]}}'\n[[1,[\"x\",\"{id}\"]]]")).visitor,
             id
         );
         assert_eq!(from_page(&format!("{{\"visitorData\":\"{id}\"}}")), id);
         for lixo in ["", ")]}'", "<html>", "[[1,2]]"] {
-            assert_eq!(from_session_data(lixo), "");
+            assert_eq!(from_session_data(lixo).visitor, "");
         }
+
+        let mut dev = vec![Value::Null; 108];
+        dev[13] = Value::String(id.into());
+        dev[16] = Value::String("2.20260623.01.00".into());
+        dev[107] = Value::String("rollout_tok".into());
+        let sw = serde_json::json!([[null, null, [[dev]]]]);
+        let meta = from_session_data(&format!(")]}}'\n{sw}"));
+        assert_eq!(meta.visitor, id);
+        assert_eq!(meta.web_version, "2.20260623.01.00");
+        assert_eq!(meta.rollout_token, "rollout_tok");
     }
 }

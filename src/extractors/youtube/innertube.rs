@@ -34,6 +34,11 @@ pub struct Client {
     version: String,
     id: String,
     user_agent: String,
+    os_name: String,
+    os_version: String,
+    device_make: String,
+    device_model: String,
+    sdk_version: u32,
     /// Os endereços vêm protegidos: precisa do decifrador do player.
     ciphered: bool,
     /// Recusa neste cliente é culpa do visitante sorteado, não do vídeo.
@@ -61,6 +66,7 @@ impl Client {
             .filter_map(|c| {
                 let text = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
                 let flag = |k: &str| c.get(k).and_then(Value::as_bool).unwrap_or(false);
+                let sdk = c.get("sdk_version").and_then(Value::as_u64).unwrap_or(0) as u32;
                 let ua_key = if text("ua_key").is_empty() {
                     "desktop"
                 } else {
@@ -71,6 +77,11 @@ impl Client {
                     version: cv(cfg, text("version_key")),
                     id: cv(cfg, text("id_key")),
                     user_agent: ua(cfg, ua_key),
+                    os_name: text("os_name").into(),
+                    os_version: text("os_version").into(),
+                    device_make: text("device_make").into(),
+                    device_model: text("device_model").into(),
+                    sdk_version: sdk,
                     ciphered: flag("ciphered"),
                     depends_on_visitor: flag("depends_on_visitor"),
                     kids_only: flag("kids_only"),
@@ -82,11 +93,39 @@ impl Client {
 
     fn payload(&self, video_id: &str, visitor: &str, cipher: Option<&Cipher>) -> String {
         let (hl, gl) = get_lang_country();
+        let (live_web_ver, rollout_token) = if self.name == "WEB" {
+            super::visitor::web_client_meta()
+        } else {
+            (String::new(), String::new())
+        };
+        let client_version = if !live_web_ver.is_empty() {
+            live_web_ver.as_str()
+        } else {
+            self.version.as_str()
+        };
         let mut client = json!({
-            "clientName": self.name, "clientVersion": self.version, "hl": hl, "gl": gl
+            "clientName": self.name, "clientVersion": client_version, "hl": hl, "gl": gl
         });
         if !visitor.is_empty() {
             client["visitorData"] = visitor.into();
+        }
+        if !rollout_token.is_empty() {
+            client["rolloutToken"] = rollout_token.into();
+        }
+        if !self.os_name.is_empty() {
+            client["osName"] = self.os_name.as_str().into();
+        }
+        if !self.os_version.is_empty() {
+            client["osVersion"] = self.os_version.as_str().into();
+        }
+        if !self.device_make.is_empty() {
+            client["deviceMake"] = self.device_make.as_str().into();
+        }
+        if !self.device_model.is_empty() {
+            client["deviceModel"] = self.device_model.as_str().into();
+        }
+        if self.sdk_version > 0 {
+            client["androidSdkVersion"] = self.sdk_version.into();
         }
         let mut body = json!({
             "videoId": video_id, "contentCheckOk": true, "racyCheckOk": true,
@@ -95,7 +134,12 @@ impl Client {
         if let Some(c) = cipher {
             // Sem a versão do player, a assinatura viria para outro script.
             body["playbackContext"] = json!({
-                "contentPlaybackContext": { "signatureTimestamp": c.signature_timestamp }
+                "contentPlaybackContext": {
+                    "vis": 0,
+                    "splay": false,
+                    "lactMilliseconds": "-1",
+                    "signatureTimestamp": c.signature_timestamp
+                }
             });
         }
         let pot = po_token();
@@ -280,6 +324,11 @@ mod tests {
         let p: Value = serde_json::from_str(&all[0].payload("abc", "vis", None)).unwrap();
         assert_eq!(p["context"]["client"]["visitorData"], "vis");
         assert!(p.get("playbackContext").is_none());
+        let android = all.iter().find(|c| c.name == "ANDROID").unwrap();
+        let ap: Value = serde_json::from_str(&android.payload("abc", "", None)).unwrap();
+        assert_eq!(ap["context"]["client"]["osName"], "Android");
+        assert_eq!(ap["context"]["client"]["androidSdkVersion"], 34);
+        assert!(all.iter().any(|c| c.name == "WEB_EMBEDDED_PLAYER"));
         assert!(Client::from_rules(&Value::Null).is_empty());
     }
 
