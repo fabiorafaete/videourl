@@ -583,7 +583,8 @@ mod tests {
         assert_eq!(high(&low), "");
         assert_eq!(high(&opus("https://m/v?sabr=1", 150_000, "")), "");
         assert_eq!(high(&opus("https://m/x", 150_000, r#","isDrc":true"#)), "");
-        let other = r#","audioTrack":{"id":"en.3"}"#;
+        // A language of no computer: the one of the system would win the choice.
+        let other = r#","audioTrack":{"id":"zz.3"}"#;
         assert_eq!(high(&opus("https://m/dub", 150_000, other)), "");
         // Opus is already the chosen one when there is no other.
         let only = parse(&format!(r#""adaptiveFormats":[{VID},{good}]"#));
