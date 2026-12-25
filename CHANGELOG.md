@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The new `music_search_videos` feed searches the videos of YouTube Music, where artists keep their stations.
 
 ### Fixed
+- When YouTube did not offer the usual AAC, the 50 kbps one was chosen over Opus of 150 kbps. The sound that YouTube
+  compresses (`isDrc`) no longer wins over the original either.
 - Android: a panic in any JNI function aborted the app. It now returns the usual error JSON, or -1.
 - Comments, new playlists and playlist additions could be sent twice when the answer was lost. They are now sent once.
 - `ERR_RATE_LIMITED` and `retryAfterSec` were lost in feeds, which reported HTTP 429 as `ERR_PARSE_FAILED`.

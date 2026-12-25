@@ -193,11 +193,20 @@ fn best_video<'a>(
     best.map(|(_, f)| f)
 }
 
+/// Up to this bitrate AAC is the version for slow connections (itag 139, about 50 kbps), which hisses.
+const LOW_AAC_BITRATE: i64 = 70_000;
+
 /// Idioma do usuário primeiro; depois a trilha padrão, a original e, por fim, AAC e a taxa.
+/// AAC of low bitrate has no preference, and the sound compressed by YouTube (`isDrc`) loses to the original.
 fn audio_score(f: &Value, lang: &str) -> i64 {
-    let mut score = f.get("bitrate").and_then(Value::as_i64).unwrap_or(0);
-    if text(f, "mimeType").starts_with("audio/mp4") {
+    let bitrate = f.get("bitrate").and_then(Value::as_i64).unwrap_or(0);
+    let mut score = bitrate;
+    let is_low = (1..=LOW_AAC_BITRATE).contains(&bitrate);
+    if text(f, "mimeType").starts_with("audio/mp4") && !is_low {
         score += 10_000_000;
+    }
+    if f.get("isDrc").and_then(Value::as_bool).unwrap_or(false) {
+        score -= 1_000_000;
     }
     if let Some(track) = f.get("audioTrack").filter(|v| v.is_object()) {
         let id = text(track, "id").to_lowercase();
@@ -446,6 +455,36 @@ mod tests {
             ("https://m/vid", "https://m/aud")
         );
         assert!(!r.is_muxed);
+    }
+
+    fn chosen_audio(formats: &[Value]) -> i64 {
+        best_audio(formats.iter()).unwrap()["itag"]
+            .as_i64()
+            .unwrap()
+    }
+
+    #[test]
+    fn low_bitrate_aac_never_beats_good_opus() {
+        let aac = |itag: i64, bitrate: i64| json!({"itag": itag, "mimeType": "audio/mp4; codecs=\"mp4a\"", "bitrate": bitrate});
+        let opus =
+            json!({"itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 150_000});
+        assert_eq!(chosen_audio(&[aac(139, 49_000), opus.clone()]), 251);
+        assert_eq!(
+            chosen_audio(&[aac(139, 49_000), opus.clone(), aac(140, 130_000)]),
+            140
+        );
+        assert_eq!(chosen_audio(&[aac(139, 49_000)]), 139);
+        // Without a bitrate nothing says that it is the low one.
+        let unknown = json!({"itag": 140, "mimeType": "audio/mp4"});
+        assert_eq!(chosen_audio(&[opus, unknown]), 140);
+    }
+
+    #[test]
+    fn original_sound_wins_over_the_compressed_one() {
+        let drc = json!({"itag": 1, "mimeType": "audio/mp4", "bitrate": 131_000, "isDrc": true});
+        let original = json!({"itag": 2, "mimeType": "audio/mp4", "bitrate": 130_000});
+        assert_eq!(chosen_audio(&[drc.clone(), original]), 2);
+        assert_eq!(chosen_audio(&[drc]), 1);
     }
 
     #[test]
