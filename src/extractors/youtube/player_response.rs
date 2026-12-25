@@ -235,6 +235,10 @@ fn best_audio<'a>(it: impl Iterator<Item = &'a Value>) -> Option<&'a Value> {
     best.map(|(_, f)| f)
 }
 
+fn is_sabr_url(url: &str) -> bool {
+    url.contains("?sabr=1") || url.contains("&sabr=1")
+}
+
 /// `None` = a resposta não traz endereço nem motivo aproveitável.
 pub fn parse(raw_body: &str, source: &str, resolve: &Resolver) -> Option<ExtractResult> {
     let j: Value = serde_json::from_str(raw_body).ok()?;
@@ -299,13 +303,16 @@ pub fn parse(raw_body: &str, source: &str, resolve: &Resolver) -> Option<Extract
                 continue;
             };
             if let [v, a] = resolve(&[v, a]).as_slice() {
-                if !v.is_empty() && !a.is_empty() {
+                if !v.is_empty() && !a.is_empty() && !is_sabr_url(v) && !is_sabr_url(a) {
                     return Some(found(v.clone(), a.clone(), format, duration));
                 }
             }
         }
         if let Some(m) = best_video(formats(s, "formats"), |m| m.contains("video/mp4")) {
-            if let Some(url) = resolve(&[m]).into_iter().find(|u| !u.is_empty()) {
+            if let Some(url) = resolve(&[m])
+                .into_iter()
+                .find(|u| !u.is_empty() && !is_sabr_url(u))
+            {
                 return Some(found(url, String::new(), "mp4", duration));
             }
         }
@@ -490,5 +497,32 @@ mod tests {
         );
         assert!(super::parse(&body, "t", &|fs| vec![String::new(); fs.len()]).is_none());
         assert!(super::parse("lixo", "t", &|_| Vec::new()).is_none());
+    }
+
+    #[test]
+    fn rejects_sabr_stream_urls() {
+        let body = format!(r#"{{"streamingData":{{{MUX},"adaptiveFormats":[{VID},{AUD}]}}}}"#);
+        let sabr_separate = |fs: &[&Value]| {
+            fs.iter()
+                .map(|f| {
+                    let u = text(f, "url");
+                    if u.ends_with("mux") {
+                        u.to_string()
+                    } else {
+                        format!("{u}?sabr=1")
+                    }
+                })
+                .collect()
+        };
+        assert_eq!(
+            super::parse(&body, "t", &sabr_separate).unwrap().url_video,
+            "https://m/mux"
+        );
+        let all_sabr = |fs: &[&Value]| {
+            fs.iter()
+                .map(|f| format!("{}?sabr=1", text(f, "url")))
+                .collect()
+        };
+        assert!(super::parse(&body, "t", &all_sabr).is_none());
     }
 }
