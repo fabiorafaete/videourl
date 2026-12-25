@@ -27,6 +27,7 @@ library. `pages/rules.json` is the published copy and must stay identical. Raise
 | Feed | What it finds |
 |---|---|
 | `shorts_search` | Only Shorts (the "Shorts" filter) |
+| `live_home` | The page of broadcasts that YouTube recommends, with past and future ones: keep the items with `live` |
 | `live_search` | Everything being broadcast on YouTube now (the "Live" filter) |
 | `music_search_videos` | Videos of YouTube Music, with the stations of artists; keep the items with `live` |
 

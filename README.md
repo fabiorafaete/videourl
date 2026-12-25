@@ -83,6 +83,7 @@ The account is not used to open a video that works without it. When YouTube answ
 
 ## Live Broadcasts
 - `shorts_search` finds only Shorts, whose items have the type `short` and no channel.
+- `live_home` is the page of broadcasts that YouTube recommends. It also has past and future ones; keep the items with `"live": true`.
 - `live_search` finds only what is being broadcast now. `music_search_videos` searches the videos of YouTube Music, which include the stations of artists; keep the items with `"live": true`.
 - Every feed item has `live`, read from the badge of YouTube (`yt_live_marks`). Titles are no evidence: "live" is also the name of concert recordings.
 - `streams` lists every H.264 resolution of a YouTube video and its sounds (`itag`, `mime`, `codecs`, `bitrate`, `width`, `height`, `fps`, `init`, `index`, `url`). Picture and sound are separate files. Only `extract_video_url_alloc` and Android have it, because it is too long for a fixed buffer. Nobody checks these addresses before answering.
