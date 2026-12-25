@@ -1,5 +1,5 @@
 {
-  "version": "2.8.0",
+  "version": "2.9.0",
   "rules_update_url": "https://videourl.pages.dev/rules.json",
   "http_timeout_sec": 10,
   "max_response_bytes": 4194304,
@@ -146,6 +146,8 @@
     "search":        {"host": "yt",  "client": "web",       "path": "search?prettyPrint=false", "auth": "optional", "body": {"query": "%q"}},
     "live_search":   {"host": "yt",  "client": "web",       "path": "search?prettyPrint=false", "auth": "optional",
                       "body": {"query": "%q", "params": "EgJAAQ%3D%3D"}},
+    "shorts_search": {"host": "yt",  "client": "web",       "path": "search?prettyPrint=false", "auth": "optional",
+                      "body": {"query": "%q", "params": "EgIQCQ%3D%3D"}},
     "music_search":  {"host": "ytm", "client": "web_remix", "path": "search?prettyPrint=false", "auth": "optional",
                       "body": {"query": "%q", "params": "EgWKAQIIAWoMEA4QChADEAQQCRAF"}},
     "music_search_videos":  {"host": "ytm", "client": "web_remix", "path": "search?prettyPrint=false", "auth": "optional",

@@ -928,5 +928,6 @@ mod tests {
     #[test]
     fn live_search_needs_a_query() {
         assert_eq!(fetch_feed("live_search", "", " ").error, "empty query");
+        assert_eq!(fetch_feed("shorts_search", "", " ").error, "empty query");
     }
 }

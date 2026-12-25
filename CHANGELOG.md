@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and its sounds, with the ranges that a DASH player needs. `extract_video_url`, with the buffer of the caller, does not have it.
 - `loudnessDb` in the extraction result of YouTube: how many dB the sound is above the reference volume. A player can turn
   loud songs down by it, as YouTube does. 0 when unknown.
+- The new `shorts_search` feed, which only finds Shorts (rules 2.9.0).
 - Live broadcasts in the feeds (rules 2.6.0).
   - Every item has the `live` field, read from the badge of YouTube and never from the title. A live item has no `duration`.
   - The new `live_search` feed only finds what is being broadcast now.
