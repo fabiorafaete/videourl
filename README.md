@@ -82,8 +82,12 @@ Host applications can pass Netscape `cookies.txt` content or `Cookie:` headers a
 The account is not used to open a video that works without it. When YouTube answers "sign in to confirm you're not a bot", which is common for live broadcasts, the same request is repeated once in the name of the connected account (`yt_signed_clients` in `config/rules.json`).
 
 ## Live Broadcasts
+- `shorts_search` finds only Shorts, whose items have the type `short` and no channel.
 - `live_search` finds only what is being broadcast now. `music_search_videos` searches the videos of YouTube Music, which include the stations of artists; keep the items with `"live": true`.
 - Every feed item has `live`, read from the badge of YouTube (`yt_live_marks`). Titles are no evidence: "live" is also the name of concert recordings.
+- `streams` lists every H.264 resolution of a YouTube video and its sounds (`itag`, `mime`, `codecs`, `bitrate`, `width`, `height`, `fps`, `init`, `index`, `url`). Picture and sound are separate files. Only `extract_video_url_alloc` and Android have it, because it is too long for a fixed buffer. Nobody checks these addresses before answering.
+- `urlAudioHigh` is the same YouTube sound in Opus of high bitrate (WebM), or empty. Only `urlAudio` is checked before answering: if the server refuses the other one, go back to it, from the start of the file.
+- `loudnessDb` is how many dB a YouTube sound is above the reference volume (0 = unknown). When positive, multiply the volume by `10^(-loudnessDb/20)`, as YouTube does: loud songs then stop distorting.
 - A broadcast is extracted with `"format": "live"`. `urlAudio` is an HLS playlist that expires in a few hours: ask for it again then, and start at the live edge instead of position 0.
 
 How a video is opened, client by client, is in [docs/YOUTUBE_ACCESS.md](docs/YOUTUBE_ACCESS.md).

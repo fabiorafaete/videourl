@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 use crate::locale::get_lang_country;
-use crate::types::{get_max_height, score_resolution, ErrorCode, ExtractResult};
+use crate::types::{get_max_height, score_resolution, ErrorCode, ExtractResult, Stream};
 
 pub const LIVE_NO_HLS: &str = "live stream without HLS manifest for this client";
 
@@ -193,11 +193,20 @@ fn best_video<'a>(
     best.map(|(_, f)| f)
 }
 
+/// Up to this bitrate AAC is the version for slow connections (itag 139, about 50 kbps), which hisses.
+const LOW_AAC_BITRATE: i64 = 70_000;
+
 /// Idioma do usuário primeiro; depois a trilha padrão, a original e, por fim, AAC e a taxa.
+/// AAC of low bitrate has no preference, and the sound compressed by YouTube (`isDrc`) loses to the original.
 fn audio_score(f: &Value, lang: &str) -> i64 {
-    let mut score = f.get("bitrate").and_then(Value::as_i64).unwrap_or(0);
-    if text(f, "mimeType").starts_with("audio/mp4") {
+    let bitrate = f.get("bitrate").and_then(Value::as_i64).unwrap_or(0);
+    let mut score = bitrate;
+    let is_low = (1..=LOW_AAC_BITRATE).contains(&bitrate);
+    if text(f, "mimeType").starts_with("audio/mp4") && !is_low {
         score += 10_000_000;
+    }
+    if f.get("isDrc").and_then(Value::as_bool).unwrap_or(false) {
+        score -= 1_000_000;
     }
     if let Some(track) = f.get("audioTrack").filter(|v| v.is_object()) {
         let id = text(track, "id").to_lowercase();
@@ -233,6 +242,67 @@ fn best_audio<'a>(it: impl Iterator<Item = &'a Value>) -> Option<&'a Value> {
         }
     }
     best.map(|(_, f)| f)
+}
+
+/// Below this Opus is one of the versions for slow connections (itags 249 and 250).
+const HIGH_OPUS_BITRATE: i64 = 96_000;
+
+/// Opus of high bitrate of the same track as the chosen `audio`, which is of another kind.
+fn high_opus<'a>(it: impl Iterator<Item = &'a Value>, audio: &Value) -> Option<&'a Value> {
+    let track = |f: &Value| f.pointer("/audioTrack/id").cloned();
+    let bitrate = |f: &Value| f.get("bitrate").and_then(Value::as_i64).unwrap_or(0);
+    let is_opus = |f: &Value| {
+        let mime = text(f, "mimeType");
+        mime.starts_with("audio/") && mime.contains("opus")
+    };
+    if is_opus(audio) {
+        return None;
+    }
+    it.filter(|f| is_opus(f) && bitrate(f) >= HIGH_OPUS_BITRATE)
+        .filter(|f| track(f) == track(audio))
+        .filter(|f| !f.get("isDrc").and_then(Value::as_bool).unwrap_or(false))
+        .max_by_key(|f| bitrate(f))
+}
+
+/// `None` when the player could not find its way inside the file.
+fn stream(f: &Value, url: &str) -> Option<Stream> {
+    let number = |k: &str| f.get(k).and_then(Value::as_i64).unwrap_or(0);
+    let range = |k: &str| {
+        let r = f.get(k)?;
+        let (start, end) = (text(r, "start"), text(r, "end"));
+        (!start.is_empty() && !end.is_empty()).then(|| format!("{start}-{end}"))
+    };
+    let (mime, codecs) = text(f, "mimeType").split_once(';')?;
+    if url.is_empty() || is_sabr_url(url) {
+        return None;
+    }
+    Some(Stream {
+        itag: number("itag"),
+        mime: mime.to_string(),
+        codecs: codecs.split('"').nth(1)?.to_string(),
+        bitrate: number("bitrate"),
+        width: number("width"),
+        height: number("height"),
+        fps: number("fps"),
+        init: range("initRange")?,
+        index: range("indexRange")?,
+        url: url.to_string(),
+    })
+}
+
+/// H.264 opens in the hardware of any phone or TV, which heats less than decoding by software.
+fn is_h264(f: &Value) -> bool {
+    let mime = text(f, "mimeType");
+    mime.starts_with("video/mp4") && mime.contains("avc1")
+}
+
+/// Volume of the chosen format above the reference of YouTube, or the one of the whole video.
+fn loudness_db(format: &Value, response: &Value) -> f64 {
+    format
+        .get("loudnessDb")
+        .or_else(|| response.pointer("/playerConfig/audioConfig/loudnessDb"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
 }
 
 fn is_sabr_url(url: &str) -> bool {
@@ -302,9 +372,24 @@ pub fn parse(raw_body: &str, source: &str, resolve: &Resolver) -> Option<Extract
             let (Some(v), Some(a)) = (video, audio) else {
                 continue;
             };
-            if let [v, a] = resolve(&[v, a]).as_slice() {
+            let high = high_opus(adaptive(), a);
+            let mut wanted: Vec<&Value> = [v, a].into_iter().chain(high).collect();
+            wanted.extend(adaptive().filter(|f| is_h264(f)));
+            let urls = resolve(&wanted);
+            if let [v, a, rest @ ..] = urls.as_slice() {
                 if !v.is_empty() && !a.is_empty() && !is_sabr_url(v) && !is_sabr_url(a) {
-                    return Some(found(v.clone(), a.clone(), format, duration));
+                    let mut res = found(v.clone(), a.clone(), format, duration);
+                    res.loudness_db = loudness_db(audio?, &j);
+                    if let Some(url) = rest.first().filter(|u| high.is_some() && !is_sabr_url(u)) {
+                        res.url_audio_high = url.clone();
+                    }
+                    // The first one is the chosen picture, which is again among the resolutions.
+                    let files = wanted.iter().zip(&urls).skip(1);
+                    res.streams = files.filter_map(|(f, url)| stream(f, url)).collect();
+                    if !res.streams.iter().any(|s| s.height > 0) {
+                        res.streams.clear();
+                    }
+                    return Some(res);
                 }
             }
         }
@@ -313,7 +398,9 @@ pub fn parse(raw_body: &str, source: &str, resolve: &Resolver) -> Option<Extract
                 .into_iter()
                 .find(|u| !u.is_empty() && !is_sabr_url(u))
             {
-                return Some(found(url, String::new(), "mp4", duration));
+                let mut res = found(url, String::new(), "mp4", duration);
+                res.loudness_db = loudness_db(m, &j);
+                return Some(res);
             }
         }
         if !hls.is_empty() {
@@ -448,6 +535,79 @@ mod tests {
         assert!(!r.is_muxed);
     }
 
+    fn chosen_audio(formats: &[Value]) -> i64 {
+        best_audio(formats.iter()).unwrap()["itag"]
+            .as_i64()
+            .unwrap()
+    }
+
+    #[test]
+    fn low_bitrate_aac_never_beats_good_opus() {
+        let aac = |itag: i64, bitrate: i64| json!({"itag": itag, "mimeType": "audio/mp4; codecs=\"mp4a\"", "bitrate": bitrate});
+        let opus =
+            json!({"itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 150_000});
+        assert_eq!(chosen_audio(&[aac(139, 49_000), opus.clone()]), 251);
+        assert_eq!(
+            chosen_audio(&[aac(139, 49_000), opus.clone(), aac(140, 130_000)]),
+            140
+        );
+        assert_eq!(chosen_audio(&[aac(139, 49_000)]), 139);
+        // Without a bitrate nothing says that it is the low one.
+        let unknown = json!({"itag": 140, "mimeType": "audio/mp4"});
+        assert_eq!(chosen_audio(&[opus, unknown]), 140);
+    }
+
+    #[test]
+    fn original_sound_wins_over_the_compressed_one() {
+        let drc = json!({"itag": 1, "mimeType": "audio/mp4", "bitrate": 131_000, "isDrc": true});
+        let original = json!({"itag": 2, "mimeType": "audio/mp4", "bitrate": 130_000});
+        assert_eq!(chosen_audio(&[drc.clone(), original]), 2);
+        assert_eq!(chosen_audio(&[drc]), 1);
+    }
+
+    #[test]
+    fn gives_high_opus_beside_the_usual_sound() {
+        let opus = |url: &str, bitrate: i64, extra: &str| {
+            format!(
+                r#"{{"mimeType":"audio/webm; codecs=\"opus\"","bitrate":{bitrate},"url":"{url}"{extra}}}"#
+            )
+        };
+        let high = |formats: &str| {
+            let r = parse(&format!(r#""adaptiveFormats":[{VID},{AUD},{formats}]"#));
+            assert_eq!(r.url_audio, "https://m/aud");
+            r.url_audio_high
+        };
+        let good = opus("https://m/251", 150_000, "");
+        let low = opus("https://m/249", 60_000, "");
+        assert_eq!(high(&format!("{low},{good}")), "https://m/251");
+        assert_eq!(high(&low), "");
+        assert_eq!(high(&opus("https://m/v?sabr=1", 150_000, "")), "");
+        assert_eq!(high(&opus("https://m/x", 150_000, r#","isDrc":true"#)), "");
+        // A language of no computer: the one of the system would win the choice.
+        let other = r#","audioTrack":{"id":"zz.3"}"#;
+        assert_eq!(high(&opus("https://m/dub", 150_000, other)), "");
+        // Opus is already the chosen one when there is no other.
+        let only = parse(&format!(r#""adaptiveFormats":[{VID},{good}]"#));
+        assert_eq!(only.url_audio, "https://m/251");
+        assert_eq!(only.url_audio_high, "");
+    }
+
+    #[test]
+    fn tells_how_loud_the_chosen_sound_is() {
+        let loud = AUD.replace("\"bitrate\"", "\"loudnessDb\":6.8,\"bitrate\"");
+        let r = parse(&format!(r#"{MUX},"adaptiveFormats":[{VID},{loud}]"#));
+        assert_eq!(r.loudness_db, 6.8);
+        let json: Value = serde_json::from_str(&r.to_json()).unwrap();
+        assert_eq!(json["loudnessDb"], 6.8);
+        // Without it, or with something strange in its place, the volume is unknown.
+        let r = parse(&format!(r#"{MUX},"adaptiveFormats":[{VID},{AUD}]"#));
+        assert_eq!(r.loudness_db, 0.0);
+        let strange = json!({"loudnessDb": "loud"});
+        assert_eq!(loudness_db(&strange, &Value::Null), 0.0);
+        let video = json!({"playerConfig": {"audioConfig": {"loudnessDb": -3.5}}});
+        assert_eq!(loudness_db(&json!({}), &video), -3.5);
+    }
+
     #[test]
     fn sem_audio_separado_usa_o_mp4_unico_e_nunca_video_mudo() {
         let r = parse(&format!(r#"{MUX},"adaptiveFormats":[{VID}]"#));
@@ -524,5 +684,40 @@ mod tests {
                 .collect()
         };
         assert!(super::parse(&body, "t", &all_sabr).is_none());
+    }
+
+    #[test]
+    fn every_resolution_comes_with_its_place_in_the_file() {
+        let file = |itag: i64, kind: &str, extra: &str| {
+            format!(
+                r#"{{"itag":{itag},"mimeType":"{kind}","bitrate":130000,"url":"https://m/{itag}"{extra},
+                "initRange":{{"start":"0","end":"741"}},"indexRange":{{"start":"742","end":"1229"}}}}"#
+            )
+        };
+        let avc = r#"video/mp4; codecs=\"avc1.640028\""#;
+        let list = [
+            file(137, avc, r#","width":1920,"height":1080,"fps":25"#),
+            file(136, avc, r#","width":1280,"height":720,"fps":25"#),
+            file(248, r#"video/webm; codecs=\"vp9\""#, r#","height":1080"#),
+            file(140, r#"audio/mp4; codecs=\"mp4a.40.2\""#, ""),
+            file(251, r#"audio/webm; codecs=\"opus\""#, ""),
+            // Without the ranges the player could not open it.
+            format!(r#"{{"itag":160,"mimeType":"{avc}","height":144,"url":"https://m/160"}}"#),
+        ];
+        let res = parse(&format!(r#""adaptiveFormats":[{}]"#, list.join(",")));
+        let itags: Vec<i64> = res.streams.iter().map(|s| s.itag).collect();
+        assert_eq!(itags, [140, 251, 137, 136]);
+        let hd = &res.streams[2];
+        assert_eq!((hd.width, hd.height, hd.fps), (1920, 1080, 25));
+        assert_eq!((&*hd.mime, &*hd.codecs), ("video/mp4", "avc1.640028"));
+        assert_eq!((&*hd.init, &*hd.index), ("0-741", "742-1229"));
+        assert_eq!(hd.url, "https://m/137");
+        assert!(
+            !res.to_json().contains("streams"),
+            "fixed buffers of other apps"
+        );
+        let long: Value = serde_json::from_str(&res.to_json_with_streams()).unwrap();
+        assert_eq!(long["streams"][3]["height"], 720);
+        assert_eq!(long["urlAudio"], "https://m/140");
     }
 }

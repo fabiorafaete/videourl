@@ -120,12 +120,34 @@ impl ErrorCode {
     }
 }
 
+/// One file of a video, with sound or picture only. The ranges say where a DASH player finds its header and its index.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stream {
+    pub itag: i64,
+    /// "video/mp4", "audio/mp4" or "audio/webm".
+    pub mime: String,
+    pub codecs: String,
+    pub bitrate: i64,
+    /// Zero for sound.
+    pub width: i64,
+    pub height: i64,
+    pub fps: i64,
+    /// "0-741"
+    pub init: String,
+    pub index: String,
+    pub url: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtractResult {
     pub ok: bool,
     pub url_video: String,
     pub url_audio: String,
+    /// The same sound in Opus of high bitrate, clearer than `url_audio`; empty when there is none. Only `url_audio` was
+    /// checked, so a player must go back to it if this one is refused.
+    pub url_audio_high: String,
     pub is_muxed: bool,
     pub headers: HashMap<String, String>,
     pub fallback_urls: Vec<String>,
@@ -134,6 +156,8 @@ pub struct ExtractResult {
     pub format: String,
     pub title: String,
     pub duration: i64,
+    /// How many dB the sound is above the reference volume of the platform; negative is quieter. 0 = unknown.
+    pub loudness_db: f64,
     pub error_code: i32,
     pub error_name: String,
     pub http_status: i32,
@@ -142,6 +166,10 @@ pub struct ExtractResult {
     pub retryable: bool,
     pub retry_after_sec: i32,
     pub rules_updated: bool,
+    /// Every resolution in H.264 and the chosen sounds. Too long for the callers with a fixed buffer: only
+    /// [`ExtractResult::to_json_with_streams`] writes it.
+    #[serde(skip)]
+    pub streams: Vec<Stream>,
 }
 
 impl Default for ExtractResult {
@@ -167,6 +195,7 @@ impl ExtractResult {
             ok: true,
             url_video,
             url_audio,
+            url_audio_high: String::new(),
             is_muxed,
             headers,
             fallback_urls: fallbacks,
@@ -175,6 +204,7 @@ impl ExtractResult {
             format: fmt.to_string(),
             title,
             duration: dur,
+            loudness_db: 0.0,
             error_code: ErrorCode::Ok as i32,
             error_name: ErrorCode::Ok.name().to_string(),
             http_status: 200,
@@ -183,6 +213,7 @@ impl ExtractResult {
             retryable: false,
             retry_after_sec: 0,
             rules_updated: false,
+            streams: Vec::new(),
         }
     }
 
@@ -201,6 +232,7 @@ impl ExtractResult {
             ok: false,
             url_video: String::new(),
             url_audio: String::new(),
+            url_audio_high: String::new(),
             is_muxed: false,
             headers: HashMap::new(),
             fallback_urls: Vec::new(),
@@ -209,6 +241,7 @@ impl ExtractResult {
             format: String::new(),
             title: title.to_string(),
             duration: 0,
+            loudness_db: 0.0,
             error_code: code as i32,
             error_name: code.name().to_string(),
             http_status,
@@ -217,11 +250,21 @@ impl ExtractResult {
             retryable: code.is_retryable(),
             retry_after_sec,
             rules_updated: false,
+            streams: Vec::new(),
         }
     }
 
     pub fn code(&self) -> ErrorCode {
         ErrorCode::from_i32(self.error_code).unwrap_or(ErrorCode::Internal)
+    }
+
+    /// The usual answer and the field `streams`.
+    pub fn to_json_with_streams(&self) -> String {
+        let Ok(serde_json::Value::Object(mut all)) = serde_json::to_value(self) else {
+            return self.to_json();
+        };
+        all.insert("streams".into(), serde_json::json!(self.streams));
+        serde_json::Value::Object(all).to_string()
     }
 
     pub fn to_json(&self) -> String {

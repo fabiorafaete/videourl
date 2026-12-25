@@ -18,5 +18,5 @@ cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 30 -o ./out/jniLibs build --r
 
 ## Kotlin / JNI Integration
 - The Android JNI bridge is compiled only under `#[cfg(target_os = "android")]` in `src/jni_android.rs`.
-- Default JNI class path: `com.youtubelite.app.nativebridge.NativeBridge` (customize in `src/jni_android.rs` if embedding in another package).
+- Default JNI class path: `com.kodomusic.app.nativebridge.NativeBridge` (customize in `src/jni_android.rs` if embedding in another package).
 - Call `init(configDir, localeTag)` on startup using `context.filesDir.absolutePath`.

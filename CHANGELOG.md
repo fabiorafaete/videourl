@@ -11,12 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cookie-authenticated YouTube / YouTube Music feeds, search, and account actions.
 - `get_version()` C-ABI export and decoupled update-check design (`docs/UPDATE_STRATEGY.md`).
 - Community documentation (`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `AGENTS.md`) and GitHub Actions CI.
+- `urlAudioHigh` in the extraction result of YouTube: the same sound in Opus of high bitrate, with clearer treble than the
+  AAC of `urlAudio`. Empty when there is none.
+- `streams` in the answer of `extract_video_url_alloc` and of the Android function: every H.264 resolution of a YouTube video
+  and its sounds, with the ranges that a DASH player needs. `extract_video_url`, with the buffer of the caller, does not have it.
+- `loudnessDb` in the extraction result of YouTube: how many dB the sound is above the reference volume. A player can turn
+  loud songs down by it, as YouTube does. 0 when unknown.
+- The new `shorts_search` feed, which only finds Shorts (rules 2.9.0).
 - Live broadcasts in the feeds (rules 2.6.0).
   - Every item has the `live` field, read from the badge of YouTube and never from the title. A live item has no `duration`.
   - The new `live_search` feed only finds what is being broadcast now.
   - The new `music_search_videos` feed searches the videos of YouTube Music, where artists keep their stations.
 
 ### Fixed
+- When YouTube did not offer the usual AAC, the 50 kbps one was chosen over Opus of 150 kbps. The sound that YouTube
+  compresses (`isDrc`) no longer wins over the original either.
 - Android: a panic in any JNI function aborted the app. It now returns the usual error JSON, or -1.
 - Comments, new playlists and playlist additions could be sent twice when the answer was lost. They are now sent once.
 - `ERR_RATE_LIMITED` and `retryAfterSec` were lost in feeds, which reported HTTP 429 as `ERR_PARSE_FAILED`.
