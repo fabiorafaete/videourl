@@ -84,6 +84,7 @@ The account is not used to open a video that works without it. When YouTube answ
 ## Live Broadcasts
 - `live_search` finds only what is being broadcast now. `music_search_videos` searches the videos of YouTube Music, which include the stations of artists; keep the items with `"live": true`.
 - Every feed item has `live`, read from the badge of YouTube (`yt_live_marks`). Titles are no evidence: "live" is also the name of concert recordings.
+- `loudnessDb` is how many dB a YouTube sound is above the reference volume (0 = unknown). When positive, multiply the volume by `10^(-loudnessDb/20)`, as YouTube does: loud songs then stop distorting.
 - A broadcast is extracted with `"format": "live"`. `urlAudio` is an HLS playlist that expires in a few hours: ask for it again then, and start at the live edge instead of position 0.
 
 How a video is opened, client by client, is in [docs/YOUTUBE_ACCESS.md](docs/YOUTUBE_ACCESS.md).

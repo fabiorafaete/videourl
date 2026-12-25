@@ -244,6 +244,15 @@ fn best_audio<'a>(it: impl Iterator<Item = &'a Value>) -> Option<&'a Value> {
     best.map(|(_, f)| f)
 }
 
+/// Volume of the chosen format above the reference of YouTube, or the one of the whole video.
+fn loudness_db(format: &Value, response: &Value) -> f64 {
+    format
+        .get("loudnessDb")
+        .or_else(|| response.pointer("/playerConfig/audioConfig/loudnessDb"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
+}
+
 fn is_sabr_url(url: &str) -> bool {
     url.contains("?sabr=1") || url.contains("&sabr=1")
 }
@@ -313,7 +322,9 @@ pub fn parse(raw_body: &str, source: &str, resolve: &Resolver) -> Option<Extract
             };
             if let [v, a] = resolve(&[v, a]).as_slice() {
                 if !v.is_empty() && !a.is_empty() && !is_sabr_url(v) && !is_sabr_url(a) {
-                    return Some(found(v.clone(), a.clone(), format, duration));
+                    let mut res = found(v.clone(), a.clone(), format, duration);
+                    res.loudness_db = loudness_db(audio?, &j);
+                    return Some(res);
                 }
             }
         }
@@ -322,7 +333,9 @@ pub fn parse(raw_body: &str, source: &str, resolve: &Resolver) -> Option<Extract
                 .into_iter()
                 .find(|u| !u.is_empty() && !is_sabr_url(u))
             {
-                return Some(found(url, String::new(), "mp4", duration));
+                let mut res = found(url, String::new(), "mp4", duration);
+                res.loudness_db = loudness_db(m, &j);
+                return Some(res);
             }
         }
         if !hls.is_empty() {
@@ -485,6 +498,22 @@ mod tests {
         let original = json!({"itag": 2, "mimeType": "audio/mp4", "bitrate": 130_000});
         assert_eq!(chosen_audio(&[drc.clone(), original]), 2);
         assert_eq!(chosen_audio(&[drc]), 1);
+    }
+
+    #[test]
+    fn tells_how_loud_the_chosen_sound_is() {
+        let loud = AUD.replace("\"bitrate\"", "\"loudnessDb\":6.8,\"bitrate\"");
+        let r = parse(&format!(r#"{MUX},"adaptiveFormats":[{VID},{loud}]"#));
+        assert_eq!(r.loudness_db, 6.8);
+        let json: Value = serde_json::from_str(&r.to_json()).unwrap();
+        assert_eq!(json["loudnessDb"], 6.8);
+        // Without it, or with something strange in its place, the volume is unknown.
+        let r = parse(&format!(r#"{MUX},"adaptiveFormats":[{VID},{AUD}]"#));
+        assert_eq!(r.loudness_db, 0.0);
+        let strange = json!({"loudnessDb": "loud"});
+        assert_eq!(loudness_db(&strange, &Value::Null), 0.0);
+        let video = json!({"playerConfig": {"audioConfig": {"loudnessDb": -3.5}}});
+        assert_eq!(loudness_db(&json!({}), &video), -3.5);
     }
 
     #[test]
