@@ -139,9 +139,17 @@ mod tests {
         assert_eq!(player_version(js).as_deref(), Some("e03ac44d"));
         assert_eq!(player_version("player sem versão /player/xyz/"), None);
         assert_eq!(
-            alternate_player_url("https://www.youtube.com/s/player/e03ac44d/player_es6.vflset/en_US/base.js").as_deref(),
+            alternate_player_url(
+                "https://www.youtube.com/s/player/e03ac44d/player_es6.vflset/en_US/base.js"
+            )
+            .as_deref(),
             Some("https://www.youtube.com/s/player/e03ac44d/player_ias.vflset/en_US/base.js")
         );
-        assert_eq!(alternate_player_url("https://www.youtube.com/s/player/e03ac44d/player_ias.vflset/en_US/base.js"), None);
+        assert_eq!(
+            alternate_player_url(
+                "https://www.youtube.com/s/player/e03ac44d/player_ias.vflset/en_US/base.js"
+            ),
+            None
+        );
     }
 }
