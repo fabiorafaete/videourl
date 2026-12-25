@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::sync::{Arc, Mutex};
 
 use super::cipher::Cipher;
-use crate::config::{ep, now_epoch_f64, ua};
+use crate::config::{ep, get_config_dir, now_epoch_f64, ua, write_atomic};
 use crate::extractors::common::common_hdrs;
 use crate::http_client::http_request;
 
@@ -74,6 +74,32 @@ pub fn current(cfg: &Value) -> Option<Arc<Cipher>> {
     by_url(&url, cfg)
 }
 
+/// Fallback player variant when YouTube's ES6 bundle fails to download or parse.
+fn alternate_player_url(url: &str) -> Option<String> {
+    url.contains("/player_es6.vflset/")
+        .then(|| url.replacen("/player_es6.vflset/", "/player_ias.vflset/", 1))
+}
+
+fn load_cipher(url: &str, cfg: &Value) -> Option<Cipher> {
+    let body = get_text(url, cfg, MAX_SCRIPT_BYTES)?;
+    Cipher::from_player_js(&body)
+}
+
+fn cache_path(player_id: &str) -> std::path::PathBuf {
+    get_config_dir().join(format!("player_{player_id}.json"))
+}
+
+fn read_disk_cache(player_id: &str) -> Option<Cipher> {
+    let raw = std::fs::read_to_string(cache_path(player_id)).ok()?;
+    Cipher::from_cached_json(&raw)
+}
+
+fn save_disk_cache(player_id: &str, cipher: &Cipher) {
+    if let Some(json) = cipher.to_cached_json() {
+        write_atomic(&cache_path(player_id), &json);
+    }
+}
+
 /// Decifrador de um player específico (ex.: o citado numa página).
 pub fn by_url(url: &str, cfg: &Value) -> Option<Arc<Cipher>> {
     if url.is_empty() {
@@ -84,11 +110,20 @@ pub fn by_url(url: &str, cfg: &Value) -> Option<Arc<Cipher>> {
             return Some(c.clone());
         }
     }
-    let cipher = Arc::new(Cipher::from_player_js(&get_text(
-        url,
-        cfg,
-        MAX_SCRIPT_BYTES,
-    )?)?);
+    let pid = player_version(url);
+    if let Some(id) = pid.as_deref() {
+        if let Some(cached) = read_disk_cache(id) {
+            let cipher = Arc::new(cached);
+            cache().loaded = Some((url.to_string(), cipher.clone()));
+            return Some(cipher);
+        }
+    }
+    let parsed = load_cipher(url, cfg)
+        .or_else(|| alternate_player_url(url).and_then(|alt| load_cipher(&alt, cfg)))?;
+    if let Some(id) = pid.as_deref() {
+        save_disk_cache(id, &parsed);
+    }
+    let cipher = Arc::new(parsed);
     cache().loaded = Some((url.to_string(), cipher.clone()));
     Some(cipher)
 }
@@ -103,5 +138,10 @@ mod tests {
             r"var scriptUrl = 'https:\/\/www.youtube.com\/s\/player\/e03ac44d\/www-widgetapi.js';";
         assert_eq!(player_version(js).as_deref(), Some("e03ac44d"));
         assert_eq!(player_version("player sem versão /player/xyz/"), None);
+        assert_eq!(
+            alternate_player_url("https://www.youtube.com/s/player/e03ac44d/player_es6.vflset/en_US/base.js").as_deref(),
+            Some("https://www.youtube.com/s/player/e03ac44d/player_ias.vflset/en_US/base.js")
+        );
+        assert_eq!(alternate_player_url("https://www.youtube.com/s/player/e03ac44d/player_ias.vflset/en_US/base.js"), None);
     }
 }

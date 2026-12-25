@@ -4,6 +4,7 @@
 //! endereço. Cada instrução é isolada: as que dependem de um navegador falham sozinhas, sem
 //! impedir as demais. Assim nada aqui depende dos nomes internos, que mudam a cada versão.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use url::Url;
 
@@ -35,16 +36,44 @@ const RESOLVE_ALL: &str = r#"
       try{u[k]()}catch(e){}
       return u.get('n')!==it.n;
     });
-    if(typeof u.get('n')!=='string'||u.get('n')===it.n)return null;
+    if(typeof u.get('n')!=='string'||u.get('n')===it.n||u.get('n').indexOf('enhanced_except_')===0)return null;
   }
   return {n:it.n?u.get('n'):'',s:it.s?u.get(it.sp):''};
 }catch(e){return null}}))})
 "#;
 
+const CACHE_FORMAT_VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+struct CachedCipher {
+    version: u32,
+    script: String,
+    signature_timestamp: u64,
+}
+
 /// Script do player pronto para executar.
 pub struct Cipher {
     script: String,
     pub signature_timestamp: u64,
+}
+
+impl Cipher {
+    pub fn to_cached_json(&self) -> Option<String> {
+        serde_json::to_string(&CachedCipher {
+            version: CACHE_FORMAT_VERSION,
+            script: self.script.clone(),
+            signature_timestamp: self.signature_timestamp,
+        })
+        .ok()
+    }
+
+    pub fn from_cached_json(raw: &str) -> Option<Self> {
+        let cached: CachedCipher = serde_json::from_str(raw).ok()?;
+        (cached.version == CACHE_FORMAT_VERSION && !cached.script.is_empty()).then_some(Self {
+            script: cached.script,
+            signature_timestamp: cached.signature_timestamp,
+        })
+    }
 }
 
 /// Um endereço ainda protegido.
@@ -190,7 +219,11 @@ impl Cipher {
                 let Some(s) = solved.get(i).filter(|v| v.is_object()) else {
                     return String::new();
                 };
-                p.with_solution(s["n"].as_str().unwrap_or(""), s["s"].as_str().unwrap_or(""))
+                let n = s["n"].as_str().unwrap_or("");
+                if n.starts_with("enhanced_except_") {
+                    return String::new();
+                }
+                p.with_solution(n, s["s"].as_str().unwrap_or(""))
                     .unwrap_or_default()
             })
             .collect()
@@ -270,6 +303,35 @@ naoExiste.x=1;
                 "https://m.example/v?n=321"
             ]
         );
+    }
+
+    #[test]
+    fn rejects_enhanced_except_n_result() {
+        let js = r#"var _yt_player={};(function(g){
+var Q=function(u){this.q={};var self=this;u.split("?")[1].split("&").forEach(function(p){p=p.split("=");self.q[p[0]]=p[1]})};
+Q.prototype.get=function(k){return this.q[k]};Q.prototype.set=function(k,v){this.q[k]=v};
+Q.prototype.xZ=function(){this.q.n="enhanced_except_broken_"+this.q.n};
+aB=function(a,b="",c=""){a=new Q(a);a.set("alr","yes");return a};
+})(_yt_player);"#;
+        let c = Cipher::from_player_js(js).unwrap();
+        let direct = json!({"url": "https://m.example/v?n=123"});
+        let items = vec![Protected::from_format(&direct).unwrap()];
+        assert_eq!(c.resolve(&items), [""]);
+    }
+
+    #[test]
+    fn cached_cipher_roundtrip_and_version_check() {
+        let c = Cipher::from_player_js(PLAYER).unwrap();
+        let json = c.to_cached_json().unwrap();
+        let loaded = Cipher::from_cached_json(&json).unwrap();
+        assert_eq!(loaded.signature_timestamp, 20802);
+        let direct = json!({"url": "https://m.example/v?n=123"});
+        assert_eq!(
+            loaded.resolve(&[Protected::from_format(&direct).unwrap()]),
+            ["https://m.example/v?n=321"]
+        );
+        assert!(Cipher::from_cached_json(r#"{"version":999,"script":"x","signature_timestamp":1}"#).is_none());
+        assert!(Cipher::from_cached_json("not json").is_none());
     }
 
     #[test]
